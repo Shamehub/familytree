@@ -2011,7 +2011,7 @@
             const relLabel = getKinshipRelationLabel(tree.focusedId, person.id) || "Anggota";
             relBadge.textContent = relLabel;
 
-            document.getElementById("popover-name").textContent = person.status === "deceased" ? `${person.name} (ALM)` : person.name;
+            document.getElementById("popover-name").textContent = person.status === "deceased" ? `${person.name} (Alm)` : person.name;
 
             const genderLabel = person.gender === "F" ? "Perempuan" : "Laki-laki";
             const ageSummary = calculateAgeText(person);
@@ -2447,7 +2447,7 @@
                 else if (isDirectSpouse) tagClass = "bg-pink-600 text-white";
 
                 const deceasedPillHtml = isDeceased
-                    ? `<span class="inline-block text-[7.5px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-slate-700 text-white shrink-0">ALM</span>`
+                    ? `<span class="inline-block text-[7.5px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-slate-700 text-white shrink-0">Alm</span>`
                     : "";
 
                 const statusBadgeHtml = (kinshipLabel || isDeceased)
@@ -4470,13 +4470,13 @@
                 }
                 if (item.isDeceased && badgeCursorX < x + CARD_W - 34) {
                     ctx.font = "800 7px Inter, sans-serif";
-                    const dw = ctx.measureText("ALM").width + 8;
+                    const dw = ctx.measureText("Alm").width + 8;
                     ctx.fillStyle = "#334155";
                     ctx.beginPath();
                     ctx.roundRect(badgeCursorX, y + 11, dw, 13, 4);
                     ctx.fill();
                     ctx.fillStyle = "#ffffff";
-                    ctx.fillText("ALM", badgeCursorX + 4, y + 20);
+                    ctx.fillText("Alm", badgeCursorX + 4, y + 20);
                 }
 
                 ctx.fillStyle = "#0f172a";
