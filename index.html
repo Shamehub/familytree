@@ -2,18 +2,27 @@
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>Quick Family Tree - Google Drive & Sheets Edition</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
+        html, body {
+            height: 100%;
+            height: 100dvh;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
         body {
             font-family: 'Inter', sans-serif;
             overscroll-behavior: none;
             user-select: none;
             -webkit-user-select: none;
+            padding-top: env(safe-area-inset-top, 0px);
+            padding-bottom: env(safe-area-inset-bottom, 0px);
         }
         #tree-viewport {
             touch-action: none;
@@ -38,7 +47,7 @@
         }
     </style>
 </head>
-<body class="bg-slate-100 text-slate-800 h-screen flex flex-col overflow-hidden">
+<body class="bg-slate-100 text-slate-800 flex flex-col overflow-hidden">
 
     <!-- Top Navigation Bar -->
     <header id="app-header" class="bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-1.5 shrink-0 z-20 shadow-sm">
@@ -114,7 +123,7 @@
     </header>
 
     <!-- Mobile Top Bar: Keterangan Warna (Replaces Leluhur - Direktori bar on Mobile) -->
-    <div id="mobile-color-legend-bar" class="md:hidden bg-white border-b border-slate-200 px-2.5 py-1.5 flex items-center gap-2.5 overflow-x-auto shrink-0 z-10 text-[10px]">
+    <div id="mobile-color-legend-bar" class="md:hidden bg-white border-b border-slate-200 px-2.5 py-1 flex items-center gap-2.5 overflow-x-auto shrink-0 z-10 text-[10px]">
         <div class="flex items-center gap-1 shrink-0">
             <span class="w-2.5 h-2.5 rounded-sm bg-emerald-200 border border-emerald-600"></span>
             <span class="font-semibold text-slate-700">Fokus</span>
@@ -206,7 +215,7 @@
     </div>
 
     <!-- Main Workspace: Mobile Left Sidebar (Push/Non-overlapping) + Interactive Tree Canvas + Desktop Right Directory Panel -->
-    <div class="flex-1 flex relative overflow-hidden">
+    <div class="flex-1 min-h-0 flex relative overflow-hidden">
         <!-- Mobile Left Sidebar (Auto-hidden by default, pushes chart so it never covers the tree, Direktori on top) -->
         <aside id="mobile-left-sidebar" class="md:hidden w-0 overflow-hidden bg-white border-r border-slate-200 flex flex-col shrink-0 z-10 transition-all duration-200">
             <div class="w-64 h-full flex flex-col overflow-hidden">
@@ -281,7 +290,7 @@
         </aside>
 
         <!-- Tree Canvas Viewport -->
-        <div id="tree-viewport" class="flex-1 relative overflow-hidden cursor-grab active:cursor-grabbing">
+        <div id="tree-viewport" class="flex-1 min-h-0 relative overflow-hidden cursor-grab active:cursor-grabbing">
             <div id="tree-transform-layer" class="origin-top-left absolute top-0 left-0">
                 <div id="tree-zoom-layer" class="origin-top-left relative">
                     <svg id="tree-lines-svg" class="absolute top-0 left-0 pointer-events-none overflow-visible"></svg>
@@ -347,13 +356,13 @@
             </div>
 
             <!-- Floating Zoom & Center Controls (Bottom Left of Canvas) -->
-            <div class="absolute bottom-3 left-3 flex items-center gap-1.5 bg-white/95 backdrop-blur-sm p-1.5 rounded-xl shadow-md border border-slate-200 z-10">
-                <button id="btn-zoom-out" title="Perkecil" class="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center font-bold text-slate-700 text-base">−</button>
-                <button id="btn-zoom-reset" title="Reset Zoom 100%" class="px-2 h-8 rounded-lg hover:bg-slate-100 text-xs font-semibold text-slate-700 min-w-[46px]">100%</button>
-                <button id="btn-zoom-in" title="Perbesar" class="w-8 h-8 rounded-lg hover:bg-slate-100 flex items-center justify-center font-bold text-slate-700 text-base">+</button>
-                <div class="w-px h-5 bg-slate-200 mx-0.5"></div>
-                <button id="btn-center-focus" class="px-2.5 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 shadow-sm transition">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
+            <div class="absolute bottom-2 left-2.5 flex items-center gap-1 bg-white/95 backdrop-blur-sm p-1 rounded-xl shadow-md border border-slate-200 z-10">
+                <button id="btn-zoom-out" title="Perkecil" class="w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center font-bold text-slate-700 text-sm">−</button>
+                <button id="btn-zoom-reset" title="Reset Zoom 100%" class="px-1.5 h-7 rounded-lg hover:bg-slate-100 text-[11px] font-semibold text-slate-700 min-w-[40px]">100%</button>
+                <button id="btn-zoom-in" title="Perbesar" class="w-7 h-7 rounded-lg hover:bg-slate-100 flex items-center justify-center font-bold text-slate-700 text-sm">+</button>
+                <div class="w-px h-4 bg-slate-200 mx-0.5"></div>
+                <button id="btn-center-focus" class="px-2 h-7 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold flex items-center gap-1 shadow-sm transition">
+                    <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                     <span>Pusatkan</span>
                 </button>
             </div>
@@ -394,62 +403,64 @@
     </div>
 
     <!-- Bottom Quick Action Bar (Quick Family Tree Style) -->
-    <footer class="bg-white border-t border-slate-200 px-3 py-2 flex flex-col gap-2 shrink-0 z-20 shadow-[0_-2px_10px_rgba(0,0,0,0.03)]">
+    <footer class="bg-white border-t border-slate-200 px-2.5 sm:px-3 py-1.5 sm:py-2 flex flex-col gap-1.5 shrink-0 z-20 shadow-[0_-2px_10px_rgba(0,0,0,0.03)]">
         <!-- Kinship Summary Columns (Anak, Cucu, Cicit, Menantu, Saudara, Keponakan, Sepupu) -->
-        <div id="kinship-stats-bar" class="grid grid-cols-7 gap-1 sm:gap-1.5 bg-slate-50/90 border border-slate-200/80 rounded-xl p-1 sm:px-2 sm:py-1.5">
-            <div class="bg-white rounded-lg border border-slate-200/70 px-1 py-1 text-center shadow-2xs">
-                <div id="stat-anak" class="text-xs sm:text-sm font-extrabold text-red-800 leading-none">0</div>
-                <div class="text-[9px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Anak</div>
+        <div id="kinship-stats-bar" class="grid grid-cols-7 gap-1 sm:gap-1.5 bg-slate-50/90 border border-slate-200/80 rounded-lg p-0.5 sm:px-2 sm:py-1">
+            <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
+                <div id="stat-anak" class="text-[11px] sm:text-sm font-extrabold text-red-800 leading-none">0</div>
+                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Anak</div>
             </div>
-            <div class="bg-white rounded-lg border border-slate-200/70 px-1 py-1 text-center shadow-2xs">
-                <div id="stat-cucu" class="text-xs sm:text-sm font-extrabold text-red-800 leading-none">0</div>
-                <div class="text-[9px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Cucu</div>
+            <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
+                <div id="stat-cucu" class="text-[11px] sm:text-sm font-extrabold text-red-800 leading-none">0</div>
+                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Cucu</div>
             </div>
-            <div class="bg-white rounded-lg border border-slate-200/70 px-1 py-1 text-center shadow-2xs">
-                <div id="stat-cicit" class="text-xs sm:text-sm font-extrabold text-red-800 leading-none">0</div>
-                <div class="text-[9px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Cicit</div>
+            <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
+                <div id="stat-cicit" class="text-[11px] sm:text-sm font-extrabold text-red-800 leading-none">0</div>
+                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Cicit</div>
             </div>
-            <div class="bg-white rounded-lg border border-slate-200/70 px-1 py-1 text-center shadow-2xs">
-                <div id="stat-menantu" class="text-xs sm:text-sm font-extrabold text-sky-700 leading-none">0</div>
-                <div class="text-[9px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Menantu</div>
+            <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
+                <div id="stat-menantu" class="text-[11px] sm:text-sm font-extrabold text-sky-700 leading-none">0</div>
+                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Menantu</div>
             </div>
-            <div class="bg-white rounded-lg border border-slate-200/70 px-1 py-1 text-center shadow-2xs">
-                <div id="stat-saudara" class="text-xs sm:text-sm font-extrabold text-amber-700 leading-none">0</div>
-                <div class="text-[9px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Saudara</div>
+            <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
+                <div id="stat-saudara" class="text-[11px] sm:text-sm font-extrabold text-amber-700 leading-none">0</div>
+                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Saudara</div>
             </div>
-            <div class="bg-white rounded-lg border border-slate-200/70 px-1 py-1 text-center shadow-2xs">
-                <div id="stat-keponakan" class="text-xs sm:text-sm font-extrabold text-purple-700 leading-none">0</div>
-                <div class="text-[9px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Keponakan</div>
+            <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
+                <div id="stat-keponakan" class="text-[11px] sm:text-sm font-extrabold text-purple-700 leading-none">0</div>
+                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Keponakan</div>
             </div>
-            <div class="bg-white rounded-lg border border-slate-200/70 px-1 py-1 text-center shadow-2xs">
-                <div id="stat-sepupu" class="text-xs sm:text-sm font-extrabold text-purple-700 leading-none">0</div>
-                <div class="text-[9px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Sepupu</div>
+            <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
+                <div id="stat-sepupu" class="text-[11px] sm:text-sm font-extrabold text-purple-700 leading-none">0</div>
+                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Sepupu</div>
             </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-2.5 min-w-0">
-                <img id="footer-avatar" src="" referrerpolicy="no-referrer" alt="Foto" title="Klik untuk memperbesar foto" class="w-9 h-9 rounded-full object-cover border-2 border-emerald-500 shrink-0 bg-slate-100 cursor-zoom-in hover:ring-2 hover:ring-emerald-300 transition">
-                <div class="min-w-0">
-                    <div class="flex items-center gap-1.5">
-                        <span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">Fokus</span>
-                        <h3 id="footer-name" class="font-bold text-sm text-slate-800 truncate">-</h3>
+        <div class="flex items-center justify-between gap-2 min-w-0">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+                <img id="footer-avatar" src="" referrerpolicy="no-referrer" alt="Foto" title="Klik untuk memperbesar foto" class="w-8 h-8 sm:w-9 sm:h-9 rounded-full object-cover border-2 border-emerald-500 shrink-0 bg-slate-100 cursor-zoom-in hover:ring-2 hover:ring-emerald-300 transition">
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center gap-1">
+                        <span class="text-[9px] sm:text-[10px] font-bold uppercase px-1 py-0.2 rounded bg-emerald-100 text-emerald-800 shrink-0">Fokus</span>
+                        <h3 id="footer-name" class="font-bold text-xs sm:text-sm text-slate-800 truncate">-</h3>
                     </div>
-                    <p id="footer-meta" class="text-xs text-slate-500 truncate">-</p>
+                    <p id="footer-meta" class="text-[11px] sm:text-xs text-slate-500 truncate">-</p>
                 </div>
             </div>
 
-            <div class="flex items-center gap-2 shrink-0">
-                <span id="readonly-status-badge" class="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-medium">
-                    🔒 Mode Lihat (Masuk kode akses untuk edit)
+            <div class="flex items-center gap-1.5 shrink-0">
+                <span id="readonly-status-badge" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-500 border border-slate-200 text-[10px] sm:text-xs font-medium max-w-[140px] sm:max-w-none truncate">
+                    🔒 Mode Lihat
                 </span>
-                <button id="btn-open-add-modal" class="crud-action-btn hidden px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm items-center gap-1.5 shadow-sm transition">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"></path></svg>
-                    <span>Tambah Kerabat</span>
+                <button id="btn-open-add-modal" class="crud-action-btn hidden px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm items-center gap-1 shadow-sm transition">
+                    <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 4v16m8-8H4"></path></svg>
+                    <span class="hidden sm:inline">Tambah Kerabat</span>
+                    <span class="sm:hidden">Tambah</span>
                 </button>
-                <button id="btn-open-edit-modal" class="crud-action-btn hidden px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs sm:text-sm items-center gap-1.5 border border-slate-200 transition">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
-                    <span>Edit / Profil</span>
+                <button id="btn-open-edit-modal" class="crud-action-btn hidden px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs sm:text-sm items-center gap-1 border border-slate-200 transition">
+                    <svg class="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path></svg>
+                    <span class="hidden sm:inline">Edit / Profil</span>
+                    <span class="sm:hidden">Edit</span>
                 </button>
             </div>
         </div>
@@ -1346,7 +1357,6 @@
             return authSession && authSession.role === "member" && Boolean(authSession.personId);
         }
 
-        // Compute all person IDs in the authenticated member's own lineage branch (self, spouses, descendants & their spouses)
         function getEditableLineageIds(treeObj = null) {
             const tree = treeObj || getActiveTree();
             const editable = new Set();
@@ -1397,7 +1407,6 @@
             const btnEdit = document.getElementById("btn-open-edit-modal");
             const btnDeletePerson = document.getElementById("btn-delete-person");
 
-            // Superadmin-only controls
             document.querySelectorAll(".superadmin-only").forEach(el => {
                 if (isSuperadmin()) {
                     el.classList.remove("hidden");
@@ -1410,12 +1419,10 @@
                 }
             });
 
-            // Pending count badge
             const pendingCount = (appState.pendingRequests || []).length;
             const badgeEl = document.getElementById("pending-badge-count");
             if (badgeEl) badgeEl.textContent = pendingCount;
 
-            // Header Auth Button appearance
             if (isSuperadmin()) {
                 authBtn.className = "flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold border transition bg-amber-100 text-amber-900 border-amber-300 hover:bg-amber-200";
                 authIcon.textContent = "👑";
@@ -1430,7 +1437,6 @@
                 authLabel.textContent = "Masuk Kode";
             }
 
-            // Bottom CRUD buttons visibility based on focused person & permission
             const hasFocused = Boolean(tree.focusedId && getPerson(tree.focusedId));
             const allowedOnFocused = hasFocused && canEditTargetPerson(tree.focusedId, tree);
 
@@ -1447,11 +1453,11 @@
                 btnEdit.classList.remove("flex");
                 readonlyBadge.classList.remove("hidden");
                 if (!hasFocused) {
-                    readonlyBadge.textContent = isSuperadmin() ? "Tambahkan anggota pertama" : "🔒 Mode Lihat";
+                    readonlyBadge.textContent = isSuperadmin() ? "Tambah anggota pertama" : "🔒 Mode Lihat";
                 } else if (isMemberAuthenticated()) {
-                    readonlyBadge.textContent = "🔒 Cabang keluarga lain (Hanya Baca)";
+                    readonlyBadge.textContent = "🔒 Cabang lain (Baca)";
                 } else {
-                    readonlyBadge.textContent = "🔒 Mode Lihat (Masuk kode akses untuk edit)";
+                    readonlyBadge.textContent = "🔒 Mode Lihat";
                 }
             }
 
@@ -1504,10 +1510,7 @@
             const gasUrl = getGasUrl();
             if (gasUrl) {
                 try {
-                    await fetch(gasUrl, {
-                        method: "POST",
-                        body: JSON.stringify({ action: "submit_pending", item: reqItem })
-                    });
+                    await postToGasWebApp(gasUrl, { action: "submit_pending", item: reqItem });
                 } catch (e) {
                     console.warn("Pending sync warning:", e);
                 }
@@ -1771,7 +1774,6 @@
                 });
             }
 
-            // Classify non-bloodline spouses (Menantu, Ipar, Besan, etc.)
             people.forEach(p => {
                 if (bloodlineIds.has(p.id) || halfSiblingIds.has(p.id) || nieceNephewIds.has(p.id) || auntUncleIds.has(p.id) || cousinIds.has(p.id) || spouseIds.has(p.id)) {
                     return;
@@ -2091,7 +2093,6 @@
             });
 
             const sortedGens = Array.from(gensMap.keys()).sort((a, b) => a - b);
-            // Order nodes within each generation so spouses sit adjacent and siblings stay ordered
             sortedGens.forEach((gen, gIdx) => {
                 const rawList = gensMap.get(gen);
                 const ordered = [];
@@ -2929,7 +2930,6 @@
             });
         }
 
-        // Compress & resize photo in browser (max 600px, JPEG 80%) for fast upload on mobile & PC
         function compressImageFile(file, maxDimension = 600, quality = 0.8) {
             return new Promise((resolve) => {
                 if (!file) {
@@ -3822,10 +3822,7 @@
             const gasUrl = getGasUrl();
             if (gasUrl) {
                 try {
-                    await fetch(gasUrl, {
-                        method: "POST",
-                        body: JSON.stringify({ action: "resolve_pending", requestId, decision })
-                    });
+                    await postToGasWebApp(gasUrl, { action: "resolve_pending", requestId, decision });
                 } catch (e) {}
             }
 
@@ -3913,7 +3910,6 @@
                     return { status: "ok" };
                 }
             } catch (err) {
-                // Fallback for strict mobile browsers (iOS Safari / In-App Browser)
                 await fetch(gasUrl, {
                     method: "POST",
                     mode: "no-cors",
@@ -3978,17 +3974,12 @@
             const gasUrl = getGasUrl();
             if (!gasUrl) return false;
             try {
-                const res = await fetch(gasUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify({
-                        action: "save_auth_settings",
-                        superadminPin: appState.superadminPin || DEFAULT_SUPERADMIN_PIN,
-                        allTrees: appState.trees
-                    })
+                const json = await postToGasWebApp(gasUrl, {
+                    action: "save_auth_settings",
+                    superadminPin: appState.superadminPin || DEFAULT_SUPERADMIN_PIN,
+                    allTrees: appState.trees
                 });
-                const json = await res.json();
-                if (json.status === "ok") {
+                if (json && json.status === "ok") {
                     updateSpreadsheetInfoUI(json.spreadsheetUrl, json.scriptVersion);
                     return true;
                 }
@@ -4002,13 +3993,8 @@
             const gasUrl = getGasUrl();
             if (!gasUrl) return false;
             try {
-                const res = await fetch(gasUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "text/plain;charset=utf-8" },
-                    body: JSON.stringify(payload)
-                });
-                const json = await res.json();
-                return json.status === "ok";
+                const json = await postToGasWebApp(gasUrl, payload);
+                return Boolean(json && json.status === "ok");
             } catch (e) {
                 return false;
             }
@@ -4113,13 +4099,8 @@
             const gasUrl = getGasUrl();
             if (fileId && gasUrl) {
                 try {
-                    const res = await fetch(gasUrl, {
-                        method: "POST",
-                        headers: { "Content-Type": "text/plain;charset=utf-8" },
-                        body: JSON.stringify({ action: "get_photo_base64", fileId })
-                    });
-                    const json = await res.json();
-                    if (json.status === "ok" && json.dataUrl) {
+                    const json = await postToGasWebApp(gasUrl, { action: "get_photo_base64", fileId });
+                    if (json && json.status === "ok" && json.dataUrl) {
                         return json.dataUrl;
                     }
                 } catch (e) {}
@@ -4184,7 +4165,6 @@
             const ctx = canvas.getContext("2d");
             ctx.scale(hdScale, hdScale);
 
-            // Background + subtle dot grid
             ctx.fillStyle = "#f8fafc";
             ctx.fillRect(0, 0, width, height);
             ctx.fillStyle = "#cbd5e1";
@@ -4194,7 +4174,6 @@
                 }
             }
 
-            // Header Title & WIB Timestamp
             ctx.fillStyle = "#0f172a";
             ctx.font = "800 15px Inter, sans-serif";
             ctx.fillText(`Silsilah Keluarga: ${tree.name}`, 24, 32);
@@ -4208,7 +4187,6 @@
             const offsetX = -minX + padX;
             const offsetY = -minY + headerH;
 
-            // Draw Spouse Horizontal Lines
             document.querySelectorAll("#tree-lines-svg > line").forEach(line => {
                 ctx.beginPath();
                 ctx.strokeStyle = line.getAttribute("stroke") || "#94a3b8";
@@ -4220,7 +4198,6 @@
                 ctx.stroke();
             });
 
-            // Draw Parent-Child Paths
             ctx.setLineDash([]);
             document.querySelectorAll("#tree-lines-svg > path").forEach(path => {
                 const p2d = new Path2D(path.getAttribute("d"));
@@ -4233,7 +4210,6 @@
                 ctx.restore();
             });
 
-            // Draw Love Icons on Spouse Lines
             document.querySelectorAll("#tree-lines-svg > g[data-love-icon]").forEach(g => {
                 const lx = parseFloat(g.getAttribute("data-love-x") || "0") + offsetX;
                 const ly = parseFloat(g.getAttribute("data-love-y") || "0") + offsetY;
@@ -4263,7 +4239,6 @@
                 ctx.restore();
             });
 
-            // Draw Cards with Avatar Photo, Badges, Name, Age, and Domicile
             parsedNodes.forEach(item => {
                 const x = item.x + offsetX;
                 const y = item.y + offsetY;
@@ -4292,7 +4267,6 @@
                 ctx.fill();
                 ctx.stroke();
 
-                // Avatar Circle
                 const avR = 20;
                 const avCx = x + 10 + avR;
                 const avCy = y + CARD_H / 2;
@@ -4320,7 +4294,6 @@
                 const textX = avCx + avR + 9;
                 const maxTextW = CARD_W - (textX - x) - 8;
 
-                // Relation Badge + Wafat Pill
                 let badgeCursorX = textX;
                 if (item.kinshipLabel) {
                     const lbl = item.kinshipLabel.toUpperCase();
@@ -4345,20 +4318,17 @@
                     ctx.fillText("WAFAT", badgeCursorX + 4, y + 20);
                 }
 
-                // Name
                 ctx.fillStyle = "#0f172a";
                 ctx.font = "700 11.5px Inter, sans-serif";
                 const rawName = item.person ? item.person.name : "";
                 ctx.fillText(rawName.slice(0, 19), textX, y + 38, maxTextW);
 
-                // Age / Year
                 if (viewState.showDetails && item.ageText) {
                     ctx.fillStyle = item.isDeceased ? "#334155" : "#475569";
                     ctx.font = (item.isDeceased ? "600 " : "500 ") + "9.5px Inter, sans-serif";
                     ctx.fillText(item.ageText.slice(0, 22), textX, y + 53, maxTextW);
                 }
 
-                // Domicile inside card
                 if (item.locationText) {
                     ctx.fillStyle = "#475569";
                     ctx.font = "500 8.5px Inter, sans-serif";
@@ -4366,7 +4336,6 @@
                 }
             });
 
-            // Bottom Color Legend Bar
             const legendY = height - 18;
             const legends = [
                 { col: "#059669", label: "Fokus" },
@@ -4457,7 +4426,6 @@
         // 8. EVENT LISTENERS & BOOTSTRAP
         // ==========================================
         window.addEventListener("DOMContentLoaded", () => {
-            // Auto-connect database if opened via shared ?db= link
             let connectedViaShareLink = false;
             try {
                 const urlParams = new URLSearchParams(window.location.search);
@@ -4470,7 +4438,6 @@
                 }
             } catch (e) {}
 
-            // Populate Google Apps Script template & saved URL
             const gasCodeBox = document.getElementById("gas-code-box");
             if (gasCodeBox) gasCodeBox.value = GOOGLE_APPS_SCRIPT_TEMPLATE;
             const inputGasUrl = document.getElementById("input-gas-url");
@@ -4929,7 +4896,6 @@
                 reader.readAsText(file);
             });
 
-            // Automatically pull latest data from Google Sheets if URL is connected
             if (getGasUrl()) {
                 if (connectedViaShareLink) {
                     showToast("Menghubungkan otomatis ke database keluarga...");
