@@ -928,6 +928,9 @@
         // ==========================================
         // 1. STATE & AUTHENTICATION INITIALIZATION
         // ==========================================
+        // TEMPELKAN URL WEB APP GOOGLE APPS SCRIPT ANDA DI BAWAH INI (Contoh: "https://script.google.com/macros/s/AKfycb.../exec")
+        const DEFAULT_GAS_URL = "https://script.google.com/macros/s/AKfycbyvEVyiVi2ou3wkZV14qyXwwfqI-ylDrkdpPpqdlOAG3TKZL_cbAukLGE8Z6QYN4SBKaw/exec";
+
         const STORAGE_KEY = "qft_google_sheets_edition_v1";
         const GAS_URL_KEY = "qft_gas_webapp_url";
         const SHEET_URL_KEY = "qft_gas_spreadsheet_url";
@@ -3741,7 +3744,7 @@
         // 7. GOOGLE SHEETS, GOOGLE DRIVE & EXPORT
         // ==========================================
         function getGasUrl() {
-            return localStorage.getItem(GAS_URL_KEY) || "";
+            return (localStorage.getItem(GAS_URL_KEY) || DEFAULT_GAS_URL || "").trim();
         }
 
         function copyFamilyShareLink() {
@@ -4750,9 +4753,15 @@
             });
             document.getElementById("btn-save-gas-url").addEventListener("click", async () => {
                 const url = document.getElementById("input-gas-url").value.trim();
-                localStorage.setItem(GAS_URL_KEY, url);
-                updateSyncIndicator();
                 if (url) {
+                    localStorage.setItem(GAS_URL_KEY, url);
+                } else {
+                    localStorage.removeItem(GAS_URL_KEY);
+                    document.getElementById("input-gas-url").value = DEFAULT_GAS_URL || "";
+                }
+                updateSyncIndicator();
+                const activeUrl = getGasUrl();
+                if (activeUrl) {
                     showToast("Menyinkronkan ke Google Sheets...");
                     const synced = await syncTreeToGoogleSheets();
                     if (synced) {
