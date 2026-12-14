@@ -4462,9 +4462,31 @@
             centerOnFocusedNode(true);
 
             // Mobile Left Sidebar controls
-            document.getElementById("btn-toggle-mobile-sidebar")?.addEventListener("click", () => toggleMobileLeftSidebar());
-            document.getElementById("btn-edge-open-sidebar")?.addEventListener("click", () => toggleMobileLeftSidebar(true));
-            document.getElementById("btn-close-mobile-sidebar")?.addEventListener("click", () => toggleMobileLeftSidebar(false));
+            document.getElementById("btn-toggle-mobile-sidebar")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                toggleMobileLeftSidebar();
+            });
+            document.getElementById("btn-edge-open-sidebar")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                toggleMobileLeftSidebar(true);
+            });
+            document.getElementById("btn-close-mobile-sidebar")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                toggleMobileLeftSidebar(false);
+            });
+
+            // Auto-close mobile left sidebar when clicking/tapping outside the sidebar
+            document.addEventListener("click", (e) => {
+                if (window.innerWidth >= 768 || !viewState.mobileSidebarOpen) return;
+                const sidebar = document.getElementById("mobile-left-sidebar");
+                const toggleBtn = document.getElementById("btn-toggle-mobile-sidebar");
+                const edgeBtn = document.getElementById("btn-edge-open-sidebar");
+                const clickedInsideSidebar = sidebar && sidebar.contains(e.target);
+                const clickedToggle = (toggleBtn && toggleBtn.contains(e.target)) || (edgeBtn && edgeBtn.contains(e.target));
+                if (!clickedInsideSidebar && !clickedToggle) {
+                    toggleMobileLeftSidebar(false);
+                }
+            });
 
             // Fullscreen toggle
             document.getElementById("btn-toggle-fullscreen")?.addEventListener("click", toggleFullscreenMode);
