@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Silsilah Keluarga - Family Tree By BankSAM Digital</title>
+    <title>Quick Family Tree - Google Drive & Sheets Edition</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -443,8 +443,8 @@
                 <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Cicit</div>
             </div>
             <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
-                <div id="stat-menantu" class="text-[11px] sm:text-sm font-extrabold text-sky-700 leading-none">0</div>
-                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Menantu</div>
+                <div id="stat-pamanbibi" class="text-[11px] sm:text-sm font-extrabold text-purple-700 leading-none">0</div>
+                <div class="text-[8.5px] sm:text-[10px] font-semibold text-slate-500 mt-0.5 truncate">Paman/Bibi</div>
             </div>
             <div class="bg-white rounded-md border border-slate-200/70 px-0.5 py-0.5 sm:py-1 text-center">
                 <div id="stat-saudara" class="text-[11px] sm:text-sm font-extrabold text-amber-700 leading-none">0</div>
@@ -1643,7 +1643,7 @@
         }
 
         function computeKinshipStats(focusedId) {
-            const stats = { anak: 0, cucu: 0, cicit: 0, menantu: 0, saudara: 0, keponakan: 0, sepupu: 0 };
+            const stats = { anak: 0, cucu: 0, cicit: 0, pamanBibi: 0, saudara: 0, keponakan: 0, sepupu: 0 };
             const tree = getActiveTree();
             const people = tree.people || [];
             const focused = getPerson(focusedId, tree);
@@ -1652,16 +1652,6 @@
             const children = people.filter(c => c.fatherId === focused.id || c.motherId === focused.id);
             const childIds = new Set(children.map(c => c.id));
             stats.anak = childIds.size;
-
-            const menantuIds = new Set();
-            children.forEach(ch => {
-                (ch.spouses || []).forEach(sp => {
-                    if (sp && sp.id && getPerson(sp.id, tree)) {
-                        menantuIds.add(sp.id);
-                    }
-                });
-            });
-            stats.menantu = menantuIds.size;
 
             const cucuIds = new Set();
             people.forEach(p => {
@@ -1687,7 +1677,8 @@
             });
             stats.saudara = siblingIds.size;
 
-            const { nieceNephewIds, cousinIds } = computeKinshipSets(focused.id);
+            const { auntUncleIds, nieceNephewIds, cousinIds } = computeKinshipSets(focused.id);
+            stats.pamanBibi = auntUncleIds.size;
             stats.keponakan = nieceNephewIds.size;
             stats.sepupu = cousinIds.size;
 
@@ -2549,11 +2540,11 @@
 
         function updateFooterBar(focused) {
             updateAuthUI();
-            const stats = focused ? computeKinshipStats(focused.id) : { anak: 0, cucu: 0, cicit: 0, menantu: 0, saudara: 0, keponakan: 0, sepupu: 0 };
+            const stats = focused ? computeKinshipStats(focused.id) : { anak: 0, cucu: 0, cicit: 0, pamanBibi: 0, saudara: 0, keponakan: 0, sepupu: 0 };
             document.getElementById("stat-anak").textContent = stats.anak;
             document.getElementById("stat-cucu").textContent = stats.cucu;
             document.getElementById("stat-cicit").textContent = stats.cicit;
-            document.getElementById("stat-menantu").textContent = stats.menantu;
+            document.getElementById("stat-pamanbibi").textContent = stats.pamanBibi;
             document.getElementById("stat-saudara").textContent = stats.saudara;
             document.getElementById("stat-keponakan").textContent = stats.keponakan;
             document.getElementById("stat-sepupu").textContent = stats.sepupu;
