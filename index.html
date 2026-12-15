@@ -363,7 +363,7 @@
                     </div>
                     <div>
                         <h3 class="font-bold text-base text-slate-800">Belum Ada Data Silsilah</h3>
-                        <p class="text-xs text-slate-500 mt-1">Hubungkan database Google Sheets Anda untuk memuat data yang sudah tersimpan, atau mulai tambahkan anggota keluarga pertama.</p>
+                        <p id="empty-state-desc" class="text-xs text-slate-500 mt-1">Hubungkan database Google Sheets Anda untuk memuat data yang sudah tersimpan, atau mulai tambahkan anggota keluarga pertama.</p>
                     </div>
                     <div class="flex flex-col gap-2">
                         <button type="button" id="btn-empty-connect-sheets" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition">
@@ -2112,6 +2112,33 @@
 
             if (!tree.people || tree.people.length === 0) {
                 emptyOverlay.classList.remove("hidden");
+                const isConnectedToSheets = Boolean(getGasUrl());
+                const emptyDesc = document.getElementById("empty-state-desc");
+                const btnConnectSheets = document.getElementById("btn-empty-connect-sheets");
+                const btnEmptyAuth = document.getElementById("btn-empty-auth");
+                const btnAddFirst = document.getElementById("btn-empty-add-first");
+
+                if (isConnectedToSheets) {
+                    if (btnConnectSheets) btnConnectSheets.classList.add("hidden");
+                    if (emptyDesc) {
+                        emptyDesc.textContent = isSuperadmin()
+                            ? "Database Google Sheets sudah terhubung. Silakan tambahkan anggota keluarga pertama untuk memulai bagan silsilah ini."
+                            : "Database Google Sheets sudah terhubung, namun data silsilah pada tab ini masih kosong.";
+                    }
+                } else {
+                    if (btnConnectSheets) btnConnectSheets.classList.remove("hidden");
+                    if (emptyDesc) {
+                        emptyDesc.textContent = "Hubungkan database Google Sheets Anda untuk memuat data yang sudah tersimpan, atau mulai tambahkan anggota keluarga pertama.";
+                    }
+                }
+
+                if (btnEmptyAuth) {
+                    btnEmptyAuth.classList.toggle("hidden", isSuperadmin());
+                }
+                if (btnAddFirst && isSuperadmin()) {
+                    btnAddFirst.className = "superadmin-only w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm transition";
+                }
+
                 updateFooterBar(null);
                 renderDirectory();
                 renderTreeSelector();
@@ -5290,6 +5317,7 @@
                     document.getElementById("input-gas-url").value = DEFAULT_GAS_URL || "";
                 }
                 updateSyncIndicator();
+                renderTree();
                 const activeUrl = getGasUrl();
                 if (activeUrl) {
                     showToast("Menyinkronkan ke Google Sheets...");
