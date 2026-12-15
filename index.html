@@ -2228,12 +2228,135 @@
                 gensMap.get(node.gen).push(node);
             });
 
+            // Tata letak pohon berbasis cabang keluarga (Subtree-clustered layout)
+            // agar setiap pasangan orang tua berada tepat di tengah atas anak-anaknya tanpa garis silang
             const sortedGens = Array.from(gensMap.keys()).sort((a, b) => a - b);
+            const nodeWidthCache = new Map();
+            const childrenClusterCache = new Map();
+
+            function getParentPairKey(person) {
+                const fId = person.fatherId && visibleNodes.has(person.fatherId) ? person.fatherId : "";
+                const mId = person.motherId && visibleNodes.has(person.motherId) ? person.motherId : "";
+                if (!fId && !mId) return null;
+                return `${fId}|${mId}`;
+            }
+
+            function getPersonUnitSpouses(person, gen) {
+                if (!person.spouses) return [];
+                return person.spouses
+                    .map(sp => visibleNodes.get(sp.id))
+                    .filter(spNode => spNode && spNode.gen === gen);
+            }
+
+            // Bangun peta anak-anak yang terlihat untuk setiap pasangan orang tua
+            const childrenByPair = new Map();
+            visibleNodes.forEach(node => {
+                const key = getParentPairKey(node.person);
+                if (!key) return;
+                if (!childrenByPair.has(key)) childrenByPair.set(key, []);
+                childrenByPair.get(key).push(node);
+            });
+
+            childrenByPair.forEach(list => {
+                list.sort((a, b) => {
+                    const aBlood = bloodlineIds.has(a.person.id) ? 0 : 1;
+                    const bBlood = bloodlineIds.has(b.person.id) ? 0 : 1;
+                    if (aBlood !== bBlood) return aBlood - bBlood;
+                    return (a.person.order || 0) - (b.person.order || 0);
+                });
+            });
+
+            // Hitung lebar tiap unit keluarga (pasangan + seluruh cabang keturunannya di bawah)
+            const UNIT_GAP = H_GAP + 14;
+            const visitedUnit = new Set();
+
+            function computeUnitWidth(primaryNode) {
+                if (nodeWidthCache.has(primaryNode.person.id)) {
+                    return nodeWidthCache.get(primaryNode.person.id);
+                }
+                const gen = primaryNode.gen;
+                const spouses = getPersonUnitSpouses(primaryNode.person, gen);
+                let selfCoupleW = CARD_W;
+                spouses.forEach(() => {
+                    selfCoupleW += SPOUSE_GAP + CARD_W;
+                });
+
+                // Kumpulkan semua anak dari primaryNode (baik bersama pasangan maupun orang tua tunggal)
+                const childNodes = [];
+                const seenChild = new Set();
+                visibleNodes.forEach(cand => {
+                    if (cand.gen !== gen + 1 || seenChild.has(cand.person.id)) return;
+                    if (cand.person.fatherId === primaryNode.person.id || cand.person.motherId === primaryNode.person.id) {
+                        seenChild.add(cand.person.id);
+                        childNodes.push(cand);
+                    }
+                });
+
+                childNodes.sort((a, b) => {
+                    const aBlood = bloodlineIds.has(a.person.id) ? 0 : 1;
+                    const bBlood = bloodlineIds.has(b.person.id) ? 0 : 1;
+                    if (aBlood !== bBlood) return aBlood - bBlood;
+                    return (a.person.order || 0) - (b.person.order || 0);
+                });
+
+                childrenClusterCache.set(primaryNode.person.id, childNodes);
+
+                let childrenTotalW = 0;
+                childNodes.forEach((ch, idx) => {
+                    childrenTotalW += computeUnitWidth(ch);
+                    if (idx < childNodes.length - 1) childrenTotalW += H_GAP;
+                });
+
+                const finalW = Math.max(selfCoupleW, childrenTotalW);
+                nodeWidthCache.set(primaryNode.person.id, finalW);
+                return finalW;
+            }
+
+            function layoutUnitSubtree(primaryNode, leftBoundX, genIdx) {
+                if (visitedUnit.has(primaryNode.person.id)) return;
+                visitedUnit.add(primaryNode.person.id);
+
+                const gen = primaryNode.gen;
+                const spouses = getPersonUnitSpouses(primaryNode.person, gen);
+                spouses.forEach(sp => visitedUnit.add(sp.person.id));
+
+                const unitW = computeUnitWidth(primaryNode);
+                const curY = genIdx * (CARD_H + V_GAP);
+
+                // Susun pasangan (Suami di kiri, Istri di kanan bila keduanya ada)
+                let coupleNodes = [primaryNode, ...spouses];
+                if (coupleNodes.length === 2 && coupleNodes[0].person.gender === "F" && coupleNodes[1].person.gender === "M") {
+                    coupleNodes = [coupleNodes[1], coupleNodes[0]];
+                }
+
+                let coupleW = CARD_W + (coupleNodes.length - 1) * (SPOUSE_GAP + CARD_W);
+                let coupleStartX = leftBoundX + (unitW - coupleW) / 2;
+
+                coupleNodes.forEach((n, idx) => {
+                    n.x = coupleStartX + idx * (CARD_W + SPOUSE_GAP);
+                    n.y = curY;
+                });
+
+                // Susun anak-anak tepat di bawah titik tengah pasangan ini
+                const childNodes = childrenClusterCache.get(primaryNode.person.id) || [];
+                if (childNodes.length > 0) {
+                    let childrenTotalW = 0;
+                    childNodes.forEach((ch, idx) => {
+                        childrenTotalW += computeUnitWidth(ch);
+                        if (idx < childNodes.length - 1) childrenTotalW += H_GAP;
+                    });
+                    let childCursorX = leftBoundX + (unitW - childrenTotalW) / 2;
+                    childNodes.forEach(ch => {
+                        const chW = computeUnitWidth(ch);
+                        layoutUnitSubtree(ch, childCursorX, genIdx + 1);
+                        childCursorX += chW + H_GAP;
+                    });
+                }
+            }
+
+            // Mulai tata letak dari generasi paling atas ke bawah
             sortedGens.forEach((gen, gIdx) => {
                 const rawList = gensMap.get(gen);
-                const ordered = [];
-                const placed = new Set();
-
                 rawList.sort((a, b) => {
                     const aBlood = bloodlineIds.has(a.person.id) ? 0 : 1;
                     const bBlood = bloodlineIds.has(b.person.id) ? 0 : 1;
@@ -2241,154 +2364,269 @@
                     return (a.person.order || 0) - (b.person.order || 0);
                 });
 
+                // Temukan node akar pada generasi ini yang belum ditempatkan oleh induk di atasnya
+                const unplacedRoots = [];
+                const localSeen = new Set();
                 rawList.forEach(item => {
-                    if (placed.has(item.person.id)) return;
-                    ordered.push(item);
-                    placed.add(item.person.id);
-
-                    if (item.person.spouses) {
-                        item.person.spouses.forEach(sp => {
-                            const spNode = rawList.find(n => n.person.id === sp.id);
-                            if (spNode && !placed.has(spNode.person.id)) {
-                                ordered.push(spNode);
-                                placed.add(spNode.person.id);
-                            }
-                        });
+                    if (visitedUnit.has(item.person.id) || localSeen.has(item.person.id)) return;
+                    // Pastikan node utama adalah yang memiliki garis darah atau urutan awal dalam pasangannya
+                    let primary = item;
+                    const spouses = getPersonUnitSpouses(item.person, gen);
+                    if (!bloodlineIds.has(item.person.id)) {
+                        const bloodSpouse = spouses.find(sp => bloodlineIds.has(sp.person.id));
+                        if (bloodSpouse && !visitedUnit.has(bloodSpouse.person.id)) {
+                            primary = bloodSpouse;
+                        }
                     }
+                    if (localSeen.has(primary.person.id)) return;
+                    localSeen.add(primary.person.id);
+                    getPersonUnitSpouses(primary.person, gen).forEach(sp => localSeen.add(sp.person.id));
+                    unplacedRoots.push(primary);
                 });
 
-                let totalRowWidth = 0;
-                ordered.forEach((n, idx) => {
-                    totalRowWidth += CARD_W;
-                    if (idx < ordered.length - 1) {
-                        const nextP = ordered[idx + 1].person;
-                        const isSpousePair = (n.person.spouses || []).some(s => s.id === nextP.id);
-                        totalRowWidth += isSpousePair ? SPOUSE_GAP : H_GAP;
-                    }
-                });
+                if (unplacedRoots.length > 0) {
+                    let rowTotalW = 0;
+                    unplacedRoots.forEach((rootNode, idx) => {
+                        rowTotalW += computeUnitWidth(rootNode);
+                        if (idx < unplacedRoots.length - 1) rowTotalW += UNIT_GAP;
+                    });
 
-                let curX = -totalRowWidth / 2;
-                const curY = gIdx * (CARD_H + V_GAP);
+                    let startX = -rowTotalW / 2;
+                    unplacedRoots.forEach(rootNode => {
+                        const w = computeUnitWidth(rootNode);
+                        layoutUnitSubtree(rootNode, startX, gIdx);
+                        startX += w + UNIT_GAP;
+                    });
+                }
+            });
 
-                ordered.forEach((n, idx) => {
-                    n.x = curX;
-                    n.y = curY;
-                    if (idx < ordered.length - 1) {
-                        const nextP = ordered[idx + 1].person;
-                        const isSpousePair = (n.person.spouses || []).some(s => s.id === nextP.id);
-                        curX += CARD_W + (isSpousePair ? SPOUSE_GAP : H_GAP);
+            // Rapatkan jika ada pasangan pada generasi atas yang memiliki banyak anak sehingga tidak saling tumpang tindih
+            sortedGens.forEach((gen) => {
+                const rowNodes = (gensMap.get(gen) || []).slice().sort((a, b) => a.x - b.x);
+                for (let i = 1; i < rowNodes.length; i++) {
+                    const prev = rowNodes[i - 1];
+                    const curr = rowNodes[i];
+                    const isSpouse = (prev.person.spouses || []).some(s => s.id === curr.person.id);
+                    const minGap = isSpouse ? SPOUSE_GAP : H_GAP;
+                    const minAllowedX = prev.x + CARD_W + minGap;
+                    if (curr.x < minAllowedX) {
+                        const shift = minAllowedX - curr.x;
+                        for (let j = i; j < rowNodes.length; j++) {
+                            rowNodes[j].x += shift;
+                        }
                     }
-                });
+                }
             });
 
             const drawnSpousePairs = new Set();
             const drawnParentBars = new Set();
 
+            // 1. Gambar garis penghubung pasangan suami-istri & ikon cinta di tengah
             visibleNodes.forEach(node => {
                 const p = node.person;
+                if (!p.spouses) return;
+                p.spouses.forEach(sp => {
+                    const spNode = visibleNodes.get(sp.id);
+                    if (!spNode) return;
+                    const pairKey = [p.id, sp.id].sort().join("_");
+                    if (drawnSpousePairs.has(pairKey)) return;
+                    drawnSpousePairs.add(pairKey);
 
-                if (p.spouses) {
-                    p.spouses.forEach(sp => {
-                        const spNode = visibleNodes.get(sp.id);
-                        if (!spNode) return;
-                        const pairKey = [p.id, sp.id].sort().join("_");
-                        if (drawnSpousePairs.has(pairKey)) return;
-                        drawnSpousePairs.add(pairKey);
+                    const leftNode = node.x < spNode.x ? node : spNode;
+                    const rightNode = node.x < spNode.x ? spNode : node;
+                    const yMid = leftNode.y + CARD_H / 2;
+                    const x1 = leftNode.x + CARD_W;
+                    const x2 = rightNode.x;
+                    const bothBloodline = bloodlineIds.has(leftNode.person.id) && bloodlineIds.has(rightNode.person.id);
+                    const involvesFocused = leftNode.person.id === focused.id || rightNode.person.id === focused.id;
+                    const lineColor = sp.status === "divorced" ? "#94a3b8" : (bothBloodline ? "#991b1b" : (involvesFocused ? "#db2777" : "#0284c7"));
 
-                        const leftNode = node.x < spNode.x ? node : spNode;
-                        const rightNode = node.x < spNode.x ? spNode : node;
-                        const yMid = leftNode.y + CARD_H / 2;
-                        const x1 = leftNode.x + CARD_W;
-                        const x2 = rightNode.x;
-                        const bothBloodline = bloodlineIds.has(leftNode.person.id) && bloodlineIds.has(rightNode.person.id);
-                        const involvesFocused = leftNode.person.id === focused.id || rightNode.person.id === focused.id;
-                        const lineColor = sp.status === "divorced" ? "#94a3b8" : (bothBloodline ? "#991b1b" : (involvesFocused ? "#db2777" : "#0284c7"));
+                    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                    line.setAttribute("x1", x1);
+                    line.setAttribute("y1", yMid);
+                    line.setAttribute("x2", x2);
+                    line.setAttribute("y2", yMid);
+                    line.setAttribute("stroke", lineColor);
+                    line.setAttribute("stroke-width", bothBloodline ? "3" : "2.5");
+                    if (sp.status === "divorced") {
+                        line.setAttribute("stroke-dasharray", "4,4");
+                    }
+                    linesSvg.appendChild(line);
+                    appendSpouseLoveIcon(linesSvg, (x1 + x2) / 2, yMid, sp.status === "divorced", lineColor);
+                });
+            });
 
-                        const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-                        line.setAttribute("x1", x1);
-                        line.setAttribute("y1", yMid);
-                        line.setAttribute("x2", x2);
-                        line.setAttribute("y2", yMid);
-                        line.setAttribute("stroke", lineColor);
-                        line.setAttribute("stroke-width", bothBloodline ? "3" : "2.5");
-                        if (sp.status === "divorced") {
-                            line.setAttribute("stroke-dasharray", "4,4");
-                        }
-                        linesSvg.appendChild(line);
-                        appendSpouseLoveIcon(linesSvg, (x1 + x2) / 2, yMid, sp.status === "divorced", lineColor);
-                    });
-                }
-
+            // 2. Kelompokkan anak berdasarkan pasangan orang tua agar garis cabang membentuk T-junction / Bus-Bar yang bersih
+            const familyBranches = new Map();
+            visibleNodes.forEach(node => {
+                const p = node.person;
                 const fatherNode = visibleNodes.get(p.fatherId);
                 const motherNode = visibleNodes.get(p.motherId);
-                if (fatherNode || motherNode) {
-                    let parentAnchorX = 0;
-                    let parentAnchorY = 0;
+                if (!fatherNode && !motherNode) return;
 
-                    if (fatherNode && motherNode) {
-                        const leftParent = fatherNode.x < motherNode.x ? fatherNode : motherNode;
-                        const rightParent = fatherNode.x < motherNode.x ? motherNode : fatherNode;
-                        const yMid = leftParent.y + CARD_H / 2;
-                        parentAnchorX = (leftParent.x + CARD_W + rightParent.x) / 2;
-                        parentAnchorY = yMid;
+                const fKey = fatherNode ? fatherNode.person.id : "";
+                const mKey = motherNode ? motherNode.person.id : "";
+                const branchKey = `${fKey}|${mKey}`;
+                if (!familyBranches.has(branchKey)) {
+                    familyBranches.set(branchKey, { fatherNode, motherNode, children: [] });
+                }
+                familyBranches.get(branchKey).children.push(node);
+            });
 
-                        const pairKey = [fatherNode.person.id, motherNode.person.id].sort().join("_");
-                        if (!drawnSpousePairs.has(pairKey) && !drawnParentBars.has(pairKey)) {
-                            drawnParentBars.add(pairKey);
-                            const bothBloodline = bloodlineIds.has(fatherNode.person.id) && bloodlineIds.has(motherNode.person.id);
-                            const spRel = (fatherNode.person.spouses || []).find(s => s.id === motherNode.person.id);
-                            const barColor = spRel && spRel.status === "divorced" ? "#94a3b8" : (bothBloodline ? "#991b1b" : "#ec4899");
-                            const bar = document.createElementNS("http://www.w3.org/2000/svg", "line");
-                            bar.setAttribute("x1", leftParent.x + CARD_W);
-                            bar.setAttribute("y1", yMid);
-                            bar.setAttribute("x2", rightParent.x);
-                            bar.setAttribute("y2", yMid);
-                            bar.setAttribute("stroke", barColor);
-                            bar.setAttribute("stroke-width", bothBloodline ? "3" : "2.5");
-                            if (spRel && spRel.status === "divorced") {
-                                bar.setAttribute("stroke-dasharray", "4,4");
-                            }
-                            linesSvg.appendChild(bar);
-                            appendSpouseLoveIcon(linesSvg, parentAnchorX, yMid, Boolean(spRel && spRel.status === "divorced"), barColor);
+            // Urutkan cabang agar garis berwarna sedarah digambar paling atas (tidak tertimpa garis abu-abu)
+            const sortedBranches = Array.from(familyBranches.values()).sort((a, b) => {
+                const aBlood = a.children.some(c => bloodlineIds.has(c.person.id)) ? 1 : 0;
+                const bBlood = b.children.some(c => bloodlineIds.has(c.person.id)) ? 1 : 0;
+                return aBlood - bBlood;
+            });
+
+            sortedBranches.forEach((branch, branchIdx) => {
+                const { fatherNode, motherNode, children } = branch;
+                if (!children || children.length === 0) return;
+
+                let parentAnchorX = 0;
+                let parentAnchorY = 0;
+
+                if (fatherNode && motherNode) {
+                    const leftParent = fatherNode.x < motherNode.x ? fatherNode : motherNode;
+                    const rightParent = fatherNode.x < motherNode.x ? motherNode : fatherNode;
+                    const yMid = leftParent.y + CARD_H / 2;
+                    parentAnchorX = (leftParent.x + CARD_W + rightParent.x) / 2;
+                    parentAnchorY = yMid;
+
+                    const pairKey = [fatherNode.person.id, motherNode.person.id].sort().join("_");
+                    if (!drawnSpousePairs.has(pairKey) && !drawnParentBars.has(pairKey)) {
+                        drawnParentBars.add(pairKey);
+                        const bothBloodline = bloodlineIds.has(fatherNode.person.id) && bloodlineIds.has(motherNode.person.id);
+                        const spRel = (fatherNode.person.spouses || []).find(s => s.id === motherNode.person.id);
+                        const barColor = spRel && spRel.status === "divorced" ? "#94a3b8" : (bothBloodline ? "#991b1b" : "#ec4899");
+                        const bar = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                        bar.setAttribute("x1", leftParent.x + CARD_W);
+                        bar.setAttribute("y1", yMid);
+                        bar.setAttribute("x2", rightParent.x);
+                        bar.setAttribute("y2", yMid);
+                        bar.setAttribute("stroke", barColor);
+                        bar.setAttribute("stroke-width", bothBloodline ? "3" : "2.5");
+                        if (spRel && spRel.status === "divorced") {
+                            bar.setAttribute("stroke-dasharray", "4,4");
                         }
-                    } else {
-                        const singleParent = fatherNode || motherNode;
-                        parentAnchorX = singleParent.x + CARD_W / 2;
-                        parentAnchorY = singleParent.y + CARD_H;
+                        linesSvg.appendChild(bar);
+                        appendSpouseLoveIcon(linesSvg, parentAnchorX, yMid, Boolean(spRel && spRel.status === "divorced"), barColor);
                     }
+                } else {
+                    const singleParent = fatherNode || motherNode;
+                    parentAnchorX = singleParent.x + CARD_W / 2;
+                    parentAnchorY = singleParent.y + CARD_H;
+                }
 
-                    const childTopX = node.x + CARD_W / 2;
-                    const childTopY = node.y;
-                    const midY = childTopY - V_GAP / 2;
+                // Tentukan warna utama batang cabang dari orang tua ke palang horizontal
+                const hasBloodChild = children.some(c =>
+                    bloodlineIds.has(c.person.id) &&
+                    ((fatherNode && bloodlineIds.has(fatherNode.person.id)) ||
+                     (motherNode && bloodlineIds.has(motherNode.person.id)))
+                );
+                const hasHalfSibChild = children.some(c => halfSiblingIds.has(c.person.id));
+                const hasCollateralChild = children.some(c => nieceNephewIds.has(c.person.id) || auntUncleIds.has(c.person.id) || cousinIds.has(c.person.id));
 
+                let trunkColor = "#64748b";
+                let trunkWidth = "2.2";
+                if (hasBloodChild) {
+                    trunkColor = "#991b1b";
+                    trunkWidth = "3";
+                } else if (hasHalfSibChild) {
+                    trunkColor = "#d97706";
+                    trunkWidth = "2.5";
+                } else if (hasCollateralChild) {
+                    trunkColor = "#7e22ce";
+                    trunkWidth = "2.5";
+                }
+
+                // Hitung posisi Y palang horizontal (bus bar) di atas barisan anak
+                const minChildTopY = Math.min(...children.map(c => c.y));
+                const laneOffset = ((branchIdx % 3) - 1) * 4;
+                const busY = minChildTopY - V_GAP / 2 + laneOffset;
+
+                const childCenters = children
+                    .map(c => ({ node: c, cx: c.x + CARD_W / 2, topY: c.y }))
+                    .sort((a, b) => a.cx - b.cx);
+
+                // 2a. Garis vertikal turun dari tengah pasangan orang tua ke palang cabang (busY)
+                const stem = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                stem.setAttribute("x1", parentAnchorX);
+                stem.setAttribute("y1", parentAnchorY);
+                stem.setAttribute("x2", parentAnchorX);
+                stem.setAttribute("y2", busY);
+                stem.setAttribute("stroke", trunkColor);
+                stem.setAttribute("stroke-width", trunkWidth);
+                stem.setAttribute("stroke-linecap", "round");
+                linesSvg.appendChild(stem);
+
+                // 2b. Palang horizontal menghubungkan batang induk dengan semua anak dalam keluarga ini
+                const minBusX = Math.min(parentAnchorX, childCenters[0].cx);
+                const maxBusX = Math.max(parentAnchorX, childCenters[childCenters.length - 1].cx);
+                if (maxBusX - minBusX > 0.5) {
+                    const busBar = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                    busBar.setAttribute("x1", minBusX);
+                    busBar.setAttribute("y1", busY);
+                    busBar.setAttribute("x2", maxBusX);
+                    busBar.setAttribute("y2", busY);
+                    busBar.setAttribute("stroke", trunkColor);
+                    busBar.setAttribute("stroke-width", trunkWidth);
+                    busBar.setAttribute("stroke-linecap", "round");
+                    linesSvg.appendChild(busBar);
+                }
+
+                // Titik simpul (junction dot) di pertemuan batang induk & palang cabang
+                if (childCenters.length > 1 || Math.abs(parentAnchorX - childCenters[0].cx) > 2) {
+                    const hubDot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+                    hubDot.setAttribute("cx", parentAnchorX);
+                    hubDot.setAttribute("cy", busY);
+                    hubDot.setAttribute("r", "3.2");
+                    hubDot.setAttribute("fill", trunkColor);
+                    linesSvg.appendChild(hubDot);
+                }
+
+                // 2c. Garis vertikal turun dari palang cabang ke masing-masing kartu anak
+                childCenters.forEach(({ node: childNode, cx, topY }) => {
+                    const p = childNode.person;
                     const isBloodLine = bloodlineIds.has(p.id) &&
                         ((fatherNode && bloodlineIds.has(fatherNode.person.id)) ||
                          (motherNode && bloodlineIds.has(motherNode.person.id)));
                     const isHalfSibLine = halfSiblingIds.has(p.id);
                     const isCollateralLine = nieceNephewIds.has(p.id) || auntUncleIds.has(p.id) || cousinIds.has(p.id);
 
-                    let strokeColor = "#64748b";
-                    let strokeWidth = "2";
+                    let dropColor = "#64748b";
+                    let dropWidth = "2.2";
                     if (isBloodLine) {
-                        strokeColor = "#991b1b";
-                        strokeWidth = "3";
+                        dropColor = "#991b1b";
+                        dropWidth = "3";
                     } else if (isHalfSibLine) {
-                        strokeColor = "#d97706";
-                        strokeWidth = "2.5";
+                        dropColor = "#d97706";
+                        dropWidth = "2.5";
                     } else if (isCollateralLine) {
-                        strokeColor = "#7e22ce";
-                        strokeWidth = "2.5";
+                        dropColor = "#7e22ce";
+                        dropWidth = "2.5";
                     }
 
-                    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-                    const d = `M ${parentAnchorX} ${parentAnchorY} L ${parentAnchorX} ${midY} L ${childTopX} ${midY} L ${childTopX} ${childTopY}`;
-                    path.setAttribute("d", d);
-                    path.setAttribute("fill", "none");
-                    path.setAttribute("stroke", strokeColor);
-                    path.setAttribute("stroke-width", strokeWidth);
-                    path.setAttribute("stroke-linejoin", "round");
-                    linesSvg.appendChild(path);
-                }
+                    const dropLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
+                    dropLine.setAttribute("x1", cx);
+                    dropLine.setAttribute("y1", busY);
+                    dropLine.setAttribute("x2", cx);
+                    dropLine.setAttribute("y2", topY);
+                    dropLine.setAttribute("stroke", dropColor);
+                    dropLine.setAttribute("stroke-width", dropWidth);
+                    dropLine.setAttribute("stroke-linecap", "round");
+                    linesSvg.appendChild(dropLine);
+
+                    if (childCenters.length > 1) {
+                        const nodeDot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+                        nodeDot.setAttribute("cx", cx);
+                        nodeDot.setAttribute("cy", busY);
+                        nodeDot.setAttribute("r", "2.6");
+                        nodeDot.setAttribute("fill", dropColor);
+                        linesSvg.appendChild(nodeDot);
+                    }
+                });
             });
 
             visibleNodes.forEach(node => {
@@ -4343,6 +4581,7 @@
                 ctx.beginPath();
                 ctx.strokeStyle = line.getAttribute("stroke") || "#94a3b8";
                 ctx.lineWidth = parseFloat(line.getAttribute("stroke-width") || "2.5");
+                ctx.lineCap = line.getAttribute("stroke-linecap") || "round";
                 if (line.getAttribute("stroke-dasharray")) ctx.setLineDash([5, 4]);
                 else ctx.setLineDash([]);
                 ctx.moveTo(parseFloat(line.getAttribute("x1")) + offsetX, parseFloat(line.getAttribute("y1")) + offsetY);
@@ -4351,6 +4590,19 @@
             });
 
             ctx.setLineDash([]);
+            document.querySelectorAll("#tree-lines-svg > circle").forEach(dot => {
+                ctx.beginPath();
+                ctx.fillStyle = dot.getAttribute("fill") || "#64748b";
+                ctx.arc(
+                    parseFloat(dot.getAttribute("cx")) + offsetX,
+                    parseFloat(dot.getAttribute("cy")) + offsetY,
+                    parseFloat(dot.getAttribute("r") || "3"),
+                    0,
+                    Math.PI * 2
+                );
+                ctx.fill();
+            });
+
             document.querySelectorAll("#tree-lines-svg > path").forEach(path => {
                 const p2d = new Path2D(path.getAttribute("d"));
                 ctx.save();
