@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>Silsilah Online - By BankSAM Digital</title>
+    <title>Silsilah Keluarga Online - By BankSAM Digital</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -888,6 +888,9 @@
                         </div>
                         <button type="submit" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm transition">
                             Masuk & Buka Akses Edit
+                        </button>
+                        <button type="button" onclick="closeModal('modal-auth')" class="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold border border-slate-200 transition">
+                            Lanjut sebagai Pengunjung (Mode Lihat)
                         </button>
                     </form>
                     <p class="text-[11px] text-slate-500 leading-relaxed bg-slate-50 p-2.5 rounded-xl border border-slate-200">
@@ -5502,6 +5505,14 @@
                     showToast("Menghubungkan otomatis ke database keluarga...");
                 }
                 pullTreesFromGoogleSheets(true);
+            }
+
+            // Tampilkan modal input kode akses secara otomatis saat pertama kali dibuka jika masih mode Pengunjung
+            if (!isSuperadmin() && !isMemberAuthenticated()) {
+                openAuthModal();
+                setTimeout(() => {
+                    document.getElementById("input-auth-code")?.focus();
+                }, 120);
             }
         });
     </script>
