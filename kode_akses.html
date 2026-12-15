@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Portal Kode Akses Keluarga - Quick Family Tree</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f1f5f9;
+            background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 9999px;
+        }
+    </style>
+</head>
+<body class="min-h-screen text-slate-800 flex flex-col">
+
+    <!-- Header -->
+    <header class="bg-white/95 backdrop-blur-md border-b border-slate-200 sticky top-0 z-20 shadow-xs">
+        <div class="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-extrabold text-base shadow-xs shrink-0">
+                    🔑
+                </div>
+                <div class="min-w-0">
+                    <h1 class="font-extrabold text-sm sm:text-base text-slate-900 truncate">Portal Kode Akses Keluarga</h1>
+                    <p class="text-[11px] text-slate-500 truncate">Terhubung dengan Sheet <code class="font-mono text-emerald-700 font-semibold">Pengaturan_Akses</code></p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" id="btn-refresh-db" title="Muat Ulang Data dari Google Sheets" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-xs border border-slate-200 transition flex items-center gap-1">
+                    <span id="sync-status-dot" class="w-2 h-2 rounded-full bg-amber-500"></span>
+                    <span class="hidden sm:inline">Segarkan</span>
+                </button>
+                <button type="button" id="btn-open-db-config" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold text-xs border border-emerald-200 transition">
+                    ⚙️ Database
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="flex-1 max-w-4xl w-full mx-auto px-4 py-5 space-y-4">
+
+        <!-- Mode Switcher Tabs -->
+        <div class="bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs grid grid-cols-2 gap-1.5">
+            <button type="button" id="tab-mode-member" class="py-2.5 px-3 rounded-xl bg-emerald-600 text-white font-bold text-xs sm:text-sm shadow-xs transition flex items-center justify-center gap-1.5">
+                <span>👤</span>
+                <span>Cek Kode Akses Saya</span>
+            </button>
+            <button type="button" id="tab-mode-admin" class="py-2.5 px-3 rounded-xl text-slate-600 hover:bg-slate-100 font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5">
+                <span>👑</span>
+                <span>Kelola Semua (Admin)</span>
+            </button>
+        </div>
+
+        <!-- Alert jika URL Database belum diisi -->
+        <div id="banner-no-db" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="text-xs text-amber-950 space-y-0.5">
+                <div class="font-bold text-sm">⚠️ Database Google Sheets Belum Terhubung</div>
+                <p class="text-amber-800">Masukkan URL Web App Google Apps Script yang sama dengan aplikasi silsilah utama agar data kode akses tampil.</p>
+            </div>
+            <button type="button" id="btn-banner-connect" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 shadow-xs">
+                Hubungkan Sekarang
+            </button>
+        </div>
+
+        <!-- SECTION 1: CEK KODE AKSES ANGGOTA -->
+        <section id="section-member-lookup" class="space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-xs space-y-3.5">
+                <div>
+                    <h2 class="font-bold text-sm sm:text-base text-slate-900">Temukan Kode Akses Pribadi Anda</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Pilih tab keluarga lalu ketik nama lengkap Anda untuk mengambil kode akses yang digunakan masuk di aplikasi bagan silsilah.</p>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Tab Silsilah Keluarga</label>
+                        <select id="select-tree-filter" class="w-full px-3 py-2.5 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <option value="ALL">Semua Tab Silsilah</option>
+                        </select>
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label class="block text-[11px] font-bold text-slate-600 mb-1">Cari Nama Anggota Keluarga</label>
+                        <input type="text" id="input-member-search" placeholder="Ketik minimal 2 huruf nama Anda..." class="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Search Results -->
+            <div id="member-lookup-results" class="space-y-2.5">
+                <div class="bg-white/80 rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">
+                    Ketik nama Anda pada kolom pencarian di atas untuk menampilkan kartu kode akses.
+                </div>
+            </div>
+        </section>
+
+        <!-- SECTION 2: PANEL SUPERADMIN PENGATURAN_AKSES -->
+        <section id="section-admin-panel" class="hidden space-y-4">
+            <!-- Admin Login Card -->
+            <div id="admin-login-card" class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs max-w-md mx-auto space-y-3.5">
+                <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-800 flex items-center justify-center text-xl mx-auto">
+                    👑
+                </div>
+                <div class="text-center">
+                    <h2 class="font-bold text-base text-slate-900">Verifikasi PIN Superadmin</h2>
+                    <p class="text-xs text-slate-500 mt-1">Masukkan PIN Superadmin untuk melihat seluruh daftar kode akses, membuat kode baru, atau mengubah PIN.</p>
+                </div>
+                <form id="form-admin-login" class="space-y-3">
+                    <input type="password" id="input-admin-login-pin" required placeholder="Masukkan PIN Superadmin..." class="w-full px-3.5 py-2.5 text-sm font-mono text-center tracking-widest border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500">
+                    <button type="submit" class="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs transition">
+                        Buka Pengaturan_Akses
+                    </button>
+                </form>
+            </div>
+
+            <!-- Admin Dashboard Content -->
+            <div id="admin-dashboard-content" class="hidden space-y-4">
+                <!-- PIN Management & Bulk Actions -->
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                        <div>
+                            <span class="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-100 text-amber-900">Superadmin Aktif</span>
+                            <h3 class="font-bold text-sm text-slate-900 mt-1">Manajemen Sheet <code class="font-mono text-emerald-700">Pengaturan_Akses</code></h3>
+                        </div>
+                        <button type="button" id="btn-admin-logout" class="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 font-bold text-xs border border-red-200">
+                            Kunci Panel
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div class="bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-2">
+                            <label class="block text-xs font-bold text-amber-950">PIN Superadmin Global:</label>
+                            <div class="flex gap-2">
+                                <input type="text" id="input-new-superadmin-pin" class="flex-1 px-3 py-1.5 font-mono text-xs bg-white border border-amber-300 rounded-lg">
+                                <button type="button" id="btn-update-admin-pin" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0">
+                                    Simpan PIN
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 flex flex-col justify-between gap-2">
+                            <div class="text-xs font-bold text-emerald-950">Tindakan Massal Kode Akses:</div>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button type="button" id="btn-admin-gen-missing" class="flex-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs">
+                                    ⚡ Buat Kode Kosong
+                                </button>
+                                <button type="button" id="btn-admin-sync-sheets" class="flex-1 py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs">
+                                    📤 Simpan ke Sheets
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Filter & Full Table of Pengaturan_Akses -->
+                <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div class="p-3.5 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="font-bold text-xs text-slate-800">Daftar Kode Akses Anggota</span>
+                            <span id="admin-total-badge" class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold text-[10px]">0</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <select id="admin-tree-filter" class="px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg">
+                                <option value="ALL">Semua Tab</option>
+                            </select>
+                            <input type="text" id="admin-search-input" placeholder="Cari nama / kode..." class="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg w-40 sm:w-52">
+                        </div>
+                    </div>
+                    <div id="admin-codes-table" class="divide-y divide-slate-100 max-h-[55vh] overflow-y-auto"></div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Modal: Verification Before Showing Member Access Code -->
+    <div id="modal-verify-member" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-3">
+        <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-sm overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+                <h3 class="font-bold text-sm text-slate-800">Verifikasi Identitas Anggota</h3>
+                <button type="button" onclick="closeModal('modal-verify-member')" class="w-7 h-7 rounded-lg hover:bg-slate-200 text-slate-500 font-bold">✕</button>
+            </div>
+            <div class="p-4 space-y-3 text-xs">
+                <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+                    <div class="text-[10px] font-bold uppercase text-emerald-700" id="verify-tree-label">-</div>
+                    <div class="font-extrabold text-sm text-slate-900 mt-0.5" id="verify-person-name">-</div>
+                </div>
+
+                <div id="verify-question-box" class="space-y-2">
+                    <label id="verify-question-label" class="block font-bold text-slate-700">Masukkan Tahun Lahir Anda (4 digit):</label>
+                    <input type="text" id="input-verify-answer" placeholder="Contoh: 1990" class="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                    <button type="button" id="btn-submit-verify" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs">
+                        Tampilkan Kode Akses
+                    </button>
+                </div>
+
+                <div id="verify-revealed-box" class="hidden space-y-2.5 pt-1">
+                    <div class="text-center bg-slate-900 text-emerald-300 rounded-xl p-3.5 border border-slate-800">
+                        <div class="text-[10px] uppercase tracking-wider text-slate-400">Kode Akses Anda</div>
+                        <div id="revealed-access-code" class="text-xl font-mono font-extrabold tracking-widest mt-1 select-all">-</div>
+                    </div>
+                    <div class="flex gap-2">
+                        <button type="button" id="btn-copy-revealed-code" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs">
+                            📋 Salin Kode Akses
+                        </button>
+                        <a id="link-open-main-app" href="index.html" class="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold border border-slate-200 text-center">
+                            Buka Silsilah ↗
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Database Connection Setup -->
+    <div id="modal-db-setup" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-3">
+        <div class="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div class="px-4 py-3 border-b border-slate-200 flex items-center justify-between bg-emerald-50">
+                <h3 class="font-bold text-sm text-emerald-950">⚙️ Koneksi Database Google Sheets</h3>
+                <button type="button" onclick="closeModal('modal-db-setup')" class="w-7 h-7 rounded-lg hover:bg-emerald-100 text-emerald-900 font-bold">✕</button>
+            </div>
+            <div class="p-4 space-y-3 text-xs">
+                <p class="text-slate-600 leading-relaxed">
+                    Tempelkan <strong>URL Web App Google Apps Script</strong> yang sama dengan aplikasi silsilah utama. Portal ini otomatis membaca sheet <code class="font-mono bg-slate-100 px-1 rounded">Pengaturan_Akses</code> dan daftar anggota keluarga.
+                </p>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">URL Web App Google Apps Script:</label>
+                    <input type="url" id="input-portal-gas-url" placeholder="https://script.google.com/macros/s/.../exec" class="w-full px-3 py-2 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div class="flex items-center gap-2 pt-1">
+                    <button type="button" id="btn-save-portal-gas" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs">
+                        Simpan & Muat Data
+                    </button>
+                    <button type="button" id="btn-copy-portal-link" class="px-3 py-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold border border-blue-200" title="Salin link portal otomatis terhubung">
+                        🔗 Link Portal
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast-box" class="fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg z-50 opacity-0 pointer-events-none transition-opacity duration-200"></div>
+
+    <script>
+        // ==========================================
+        // KONFIGURASI DATABASE (SAMA DENGAN APLIKASI UTAMA)
+        // ==========================================
+        const DEFAULT_GAS_URL = "";
+        const GAS_URL_KEY = "qft_gas_webapp_url";
+        const MAIN_APP_URL = "index.html";
+
+        let portalState = {
+            trees: [],
+            superadminPin: "SUPERADMIN",
+            isAdminUnlocked: false,
+            activeVerifyTarget: null
+        };
+
+        function getGasUrl() {
+            return (localStorage.getItem(GAS_URL_KEY) || DEFAULT_GAS_URL || "").trim();
+        }
+
+        function escapeHtml(str) {
+            if (!str) return "";
+            return String(str)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+
+        function showToast(msg) {
+            const box = document.getElementById("toast-box");
+            box.textContent = msg;
+            box.classList.remove("opacity-0");
+            clearTimeout(box._timer);
+            box._timer = setTimeout(() => box.classList.add("opacity-0"), 2800);
+        }
+
+        function copyTextSafe(text, successMsg = "Berhasil disalin!") {
+            const tmp = document.createElement("textarea");
+            tmp.value = text;
+            document.body.appendChild(tmp);
+            tmp.select();
+            document.execCommand("copy");
+            document.body.removeChild(tmp);
+            showToast(successMsg);
+        }
+
+        function openModal(id) {
+            document.getElementById(id)?.classList.remove("hidden");
+        }
+
+        function closeModal(id) {
+            document.getElementById(id)?.classList.add("hidden");
+        }
+
+        function updateConnectionUI() {
+            const url = getGasUrl();
+            const dot = document.getElementById("sync-status-dot");
+            const banner = document.getElementById("banner-no-db");
+            if (url) {
+                dot.className = "w-2 h-2 rounded-full bg-emerald-500";
+                banner.classList.add("hidden");
+            } else {
+                dot.className = "w-2 h-2 rounded-full bg-amber-500";
+                banner.classList.remove("hidden");
+            }
+        }
+
+        async function postToGas(gasUrl, payloadObj) {
+            const bodyStr = JSON.stringify(payloadObj);
+            try {
+                const res = await fetch(gasUrl, {
+                    method: "POST",
+                    redirect: "follow",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: bodyStr
+                });
+                const txt = await res.text();
+                try { return JSON.parse(txt); } catch (e) { return { status: "ok" }; }
+            } catch (err) {
+                await fetch(gasUrl, {
+                    method: "POST",
+                    mode: "no-cors",
+                    headers: { "Content-Type": "text/plain;charset=utf-8" },
+                    body: bodyStr
+                });
+                return { status: "ok", opaque: true };
+            }
+        }
+
+        async function loadDatabaseFromSheets(silent = false) {
+            const gasUrl = getGasUrl();
+            updateConnectionUI();
+            if (!gasUrl) return;
+
+            try {
+                if (!silent) showToast("Memuat data dari Google Sheets...");
+                const res = await fetch(gasUrl);
+                const json = await res.json();
+                if (!res.ok || json.status !== "ok" || !Array.isArray(json.trees)) {
+                    throw new Error(json.message || "Gagal memuat data.");
+                }
+                portalState.trees = json.trees;
+                if (json.superadminPin) {
+                    portalState.superadminPin = String(json.superadminPin).trim();
+                }
+
+                populateTreeDropdowns();
+                renderMemberSearchResults();
+                if (portalState.isAdminUnlocked) {
+                    document.getElementById("input-new-superadmin-pin").value = portalState.superadminPin;
+                    renderAdminCodesTable();
+                }
+                if (!silent) showToast("Data Pengaturan_Akses berhasil diperbarui!");
+            } catch (err) {
+                if (!silent) showToast("Gagal terhubung ke Google Sheets. Periksa URL Web App.");
+            }
+        }
+
+        function populateTreeDropdowns() {
+            const memberSel = document.getElementById("select-tree-filter");
+            const adminSel = document.getElementById("admin-tree-filter");
+            const prevMember = memberSel.value;
+            const prevAdmin = adminSel.value;
+
+            memberSel.innerHTML = `<option value="ALL">Semua Tab Silsilah (${portalState.trees.length})</option>`;
+            adminSel.innerHTML = `<option value="ALL">Semua Tab (${portalState.trees.length})</option>`;
+
+            portalState.trees.forEach(t => {
+                const opt1 = document.createElement("option");
+                opt1.value = t.name;
+                opt1.textContent = `${t.name} (${(t.people || []).length})`;
+                memberSel.appendChild(opt1);
+
+                const opt2 = document.createElement("option");
+                opt2.value = t.name;
+                opt2.textContent = `${t.name} (${(t.people || []).length})`;
+                adminSel.appendChild(opt2);
+            });
+
+            if ([...memberSel.options].some(o => o.value === prevMember)) memberSel.value = prevMember;
+            if ([...adminSel.options].some(o => o.value === prevAdmin)) adminSel.value = prevAdmin;
+        }
+
+        // ==========================================
+        // MODE 1: CEK KODE AKSES ANGGOTA
+        // ==========================================
+        function renderMemberSearchResults() {
+            const container = document.getElementById("member-lookup-results");
+            const selectedTree = document.getElementById("select-tree-filter").value;
+            const query = document.getElementById("input-member-search").value.trim().toLowerCase();
+
+            if (!portalState.trees.length) {
+                container.innerHTML = `<div class="bg-white/80 rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">Belum ada data anggota yang dimuat dari database.</div>`;
+                return;
+            }
+
+            if (query.length < 2) {
+                container.innerHTML = `<div class="bg-white/80 rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">Ketik minimal 2 huruf nama Anda pada kolom pencarian di atas.</div>`;
+                return;
+            }
+
+            const matches = [];
+            portalState.trees.forEach(tree => {
+                if (selectedTree !== "ALL" && tree.name !== selectedTree) return;
+                (tree.people || []).forEach(person => {
+                    if (person.name && person.name.toLowerCase().includes(query)) {
+                        matches.push({ treeName: tree.name, person });
+                    }
+                });
+            });
+
+            if (matches.length === 0) {
+                container.innerHTML = `<div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-500">Nama <strong>"${escapeHtml(query)}"</strong> tidak ditemukan pada tab silsilah yang dipilih.</div>`;
+                return;
+            }
+
+            container.innerHTML = "";
+            matches.forEach(({ treeName, person }) => {
+                const hasCode = Boolean(person.accessCode && String(person.accessCode).trim());
+                const card = document.createElement("div");
+                card.className = "bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex items-center justify-between gap-3";
+                card.innerHTML = `
+                    <div class="min-w-0 flex-1">
+                        <span class="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-600 mb-1">${escapeHtml(treeName)}</span>
+                        <div class="font-bold text-sm text-slate-900 truncate">${escapeHtml(person.name)}</div>
+                        <div class="text-[11px] text-slate-500 mt-0.5">
+                            ${person.gender === "F" ? "Perempuan" : "Laki-laki"}${person.location ? " • 📍 " + escapeHtml(person.location) : ""}
+                        </div>
+                    </div>
+                    <div class="shrink-0">
+                        ${hasCode
+                            ? `<button type="button" class="btn-request-code px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition">🔑 Ambil Kode</button>`
+                            : `<span class="inline-block px-3 py-1.5 rounded-xl bg-slate-100 text-slate-400 font-semibold text-[11px]">Belum diatur Admin</span>`
+                        }
+                    </div>
+                `;
+                const btn = card.querySelector(".btn-request-code");
+                if (btn) {
+                    btn.addEventListener("click", () => openMemberVerifyModal(treeName, person));
+                }
+                container.appendChild(card);
+            });
+        }
+
+        function openMemberVerifyModal(treeName, person) {
+            portalState.activeVerifyTarget = { treeName, person };
+            document.getElementById("verify-tree-label").textContent = treeName;
+            document.getElementById("verify-person-name").textContent = person.name;
+            document.getElementById("input-verify-answer").value = "";
+
+            const birthYearMatch = String(person.birth || "").match(/\d{4}/);
+            const hasBirthYear = Boolean(birthYearMatch);
+            const hasLocation = Boolean(person.location && person.location.trim());
+
+            const qBox = document.getElementById("verify-question-box");
+            const rBox = document.getElementById("verify-revealed-box");
+            const qLabel = document.getElementById("verify-question-label");
+            const qInput = document.getElementById("input-verify-answer");
+
+            if (hasBirthYear) {
+                qBox.classList.remove("hidden");
+                rBox.classList.add("hidden");
+                qLabel.textContent = "Verifikasi Tahun Lahir Anda (4 digit):";
+                qInput.placeholder = "Contoh: 1990";
+                portalState.activeVerifyTarget.mode = "birthYear";
+                portalState.activeVerifyTarget.expected = birthYearMatch[0];
+            } else if (hasLocation) {
+                qBox.classList.remove("hidden");
+                rBox.classList.add("hidden");
+                qLabel.textContent = "Verifikasi Nama Kota / Domisili Anda:";
+                qInput.placeholder = "Ketik kota domisili tercatat...";
+                portalState.activeVerifyTarget.mode = "location";
+                portalState.activeVerifyTarget.expected = person.location.trim().toLowerCase();
+            } else {
+                qBox.classList.add("hidden");
+                revealMemberAccessCode(person.accessCode);
+            }
+
+            openModal("modal-verify-member");
+        }
+
+        function revealMemberAccessCode(code) {
+            document.getElementById("verify-question-box").classList.add("hidden");
+            document.getElementById("verify-revealed-box").classList.remove("hidden");
+            document.getElementById("revealed-access-code").textContent = code;
+            const gasUrl = getGasUrl();
+            const mainLink = document.getElementById("link-open-main-app");
+            mainLink.href = gasUrl ? `${MAIN_APP_URL}?db=${encodeURIComponent(gasUrl)}` : MAIN_APP_URL;
+        }
+
+        // ==========================================
+        // MODE 2: ADMIN PENGATURAN_AKSES
+        // ==========================================
+        function generateUniqueAccessCode(personName) {
+            const prefix = (personName || "ANG")
+                .replace(/[^a-zA-Z]/g, "")
+                .toUpperCase()
+                .padEnd(3, "X")
+                .slice(0, 3);
+            const used = new Set();
+            portalState.trees.forEach(t => (t.people || []).forEach(p => {
+                if (p.accessCode) used.add(String(p.accessCode).toUpperCase());
+            }));
+            let code = "";
+            do {
+                code = `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
+            } while (used.has(code));
+            return code;
+        }
+
+        function renderAdminCodesTable() {
+            const container = document.getElementById("admin-codes-table");
+            const treeFilter = document.getElementById("admin-tree-filter").value;
+            const search = document.getElementById("admin-search-input").value.trim().toLowerCase();
+
+            const items = [];
+            portalState.trees.forEach(t => {
+                if (treeFilter !== "ALL" && t.name !== treeFilter) return;
+                (t.people || []).forEach(p => {
+                    if (search) {
+                        const matchName = (p.name || "").toLowerCase().includes(search);
+                        const matchCode = (p.accessCode || "").toLowerCase().includes(search);
+                        if (!matchName && !matchCode) return;
+                    }
+                    items.push({ tree: t, person: p });
+                });
+            });
+
+            document.getElementById("admin-total-badge").textContent = items.length;
+            container.innerHTML = "";
+
+            if (items.length === 0) {
+                container.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Tidak ada data anggota yang sesuai filter.</div>`;
+                return;
+            }
+
+            items.forEach(({ tree, person }) => {
+                const row = document.createElement("div");
+                row.className = "px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-50";
+                const code = person.accessCode || "";
+                row.innerHTML = `
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-1.5">
+                            <span class="font-bold text-xs text-slate-900 truncate">${escapeHtml(person.name)}</span>
+                            <span class="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 shrink-0">${escapeHtml(tree.name)}</span>
+                        </div>
+                        <div class="text-[10px] text-slate-400 mt-0.5">ID: ${escapeHtml(person.id)}${person.birth ? " • Lahir: " + escapeHtml(person.birth) : ""}</div>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <code class="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 font-mono text-xs font-bold ${code ? 'text-emerald-800' : 'text-slate-400'}">${code ? escapeHtml(code) : "Kosong"}</code>
+                        <button type="button" class="btn-regen px-2 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-xs border border-emerald-200" title="Buat / Acak Kode Baru">↻</button>
+                        ${code ? `<button type="button" class="btn-copy px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px]">Salin</button>` : ""}
+                    </div>
+                `;
+                row.querySelector(".btn-regen").addEventListener("click", () => {
+                    person.accessCode = generateUniqueAccessCode(person.name);
+                    renderAdminCodesTable();
+                    showToast(`Kode baru ${person.name}: ${person.accessCode} (Klik Simpan ke Sheets)`);
+                });
+                const copyBtn = row.querySelector(".btn-copy");
+                if (copyBtn) {
+                    copyBtn.addEventListener("click", () => {
+                        copyTextSafe(person.accessCode, `Kode akses "${person.accessCode}" disalin!`);
+                    });
+                }
+                container.appendChild(row);
+            });
+        }
+
+        async function savePengaturanAksesToSheets() {
+            const gasUrl = getGasUrl();
+            if (!gasUrl) {
+                showToast("Hubungkan URL Google Sheets terlebih dahulu.");
+                return;
+            }
+            showToast("Menyimpan ke sheet Pengaturan_Akses...");
+            const res = await postToGas(gasUrl, {
+                action: "save_auth_settings",
+                superadminPin: portalState.superadminPin,
+                allTrees: portalState.trees
+            });
+            if (res && res.status === "ok") {
+                showToast("Sheet Pengaturan_Akses & Kolom Kode_Akses berhasil diperbarui!");
+            } else {
+                showToast("Gagal menyimpan ke Google Sheets.");
+            }
+        }
+
+        // ==========================================
+        // EVENT LISTENERS
+        // ==========================================
+        window.addEventListener("DOMContentLoaded", () => {
+            try {
+                const params = new URLSearchParams(window.location.search);
+                const dbParam = (params.get("db") || "").trim();
+                if (dbParam && /^https?:\/\//i.test(dbParam)) {
+                    localStorage.setItem(GAS_URL_KEY, dbParam);
+                    window.history.replaceState({}, document.title, window.location.href.split("?")[0]);
+                }
+            } catch (e) {}
+
+            document.getElementById("input-portal-gas-url").value = getGasUrl();
+            updateConnectionUI();
+
+            // Tab switching
+            const tabMember = document.getElementById("tab-mode-member");
+            const tabAdmin = document.getElementById("tab-mode-admin");
+            const secMember = document.getElementById("section-member-lookup");
+            const secAdmin = document.getElementById("section-admin-panel");
+
+            tabMember.addEventListener("click", () => {
+                tabMember.className = "py-2.5 px-3 rounded-xl bg-emerald-600 text-white font-bold text-xs sm:text-sm shadow-xs transition flex items-center justify-center gap-1.5";
+                tabAdmin.className = "py-2.5 px-3 rounded-xl text-slate-600 hover:bg-slate-100 font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5";
+                secMember.classList.remove("hidden");
+                secAdmin.classList.add("hidden");
+            });
+
+            tabAdmin.addEventListener("click", () => {
+                tabAdmin.className = "py-2.5 px-3 rounded-xl bg-amber-600 text-white font-bold text-xs sm:text-sm shadow-xs transition flex items-center justify-center gap-1.5";
+                tabMember.className = "py-2.5 px-3 rounded-xl text-slate-600 hover:bg-slate-100 font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5";
+                secAdmin.classList.remove("hidden");
+                secMember.classList.add("hidden");
+            });
+
+            // Database Config Modal
+            document.getElementById("btn-open-db-config").addEventListener("click", () => openModal("modal-db-setup"));
+            document.getElementById("btn-banner-connect").addEventListener("click", () => openModal("modal-db-setup"));
+            document.getElementById("btn-refresh-db").addEventListener("click", () => loadDatabaseFromSheets(false));
+
+            document.getElementById("btn-save-portal-gas").addEventListener("click", async () => {
+                const val = document.getElementById("input-portal-gas-url").value.trim();
+                if (val) localStorage.setItem(GAS_URL_KEY, val);
+                else localStorage.removeItem(GAS_URL_KEY);
+                closeModal("modal-db-setup");
+                await loadDatabaseFromSheets(false);
+            });
+
+            document.getElementById("btn-copy-portal-link").addEventListener("click", () => {
+                const url = document.getElementById("input-portal-gas-url").value.trim() || getGasUrl();
+                if (!url) {
+                    showToast("Masukkan URL Web App terlebih dahulu.");
+                    return;
+                }
+                const base = window.location.href.split("?")[0].split("#")[0];
+                copyTextSafe(`${base}?db=${encodeURIComponent(url)}`, "Link portal otomatis terhubung disalin!");
+            });
+
+            // Member search & verification
+            document.getElementById("select-tree-filter").addEventListener("change", renderMemberSearchResults);
+            document.getElementById("input-member-search").addEventListener("input", renderMemberSearchResults);
+
+            document.getElementById("btn-submit-verify").addEventListener("click", () => {
+                const target = portalState.activeVerifyTarget;
+                if (!target) return;
+                const ans = document.getElementById("input-verify-answer").value.trim().toLowerCase();
+                if (!ans) {
+                    showToast("Masukkan jawaban verifikasi terlebih dahulu.");
+                    return;
+                }
+                if (target.mode === "birthYear" && ans === target.expected) {
+                    revealMemberAccessCode(target.person.accessCode);
+                } else if (target.mode === "location" && (target.expected.includes(ans) || ans.includes(target.expected))) {
+                    revealMemberAccessCode(target.person.accessCode);
+                } else {
+                    showToast("Jawaban verifikasi tidak cocok dengan data silsilah.");
+                }
+            });
+
+            document.getElementById("btn-copy-revealed-code").addEventListener("click", () => {
+                const code = document.getElementById("revealed-access-code").textContent;
+                copyTextSafe(code, `Kode akses "${code}" disalin!`);
+            });
+
+            // Admin Auth & Actions
+            document.getElementById("form-admin-login").addEventListener("submit", (e) => {
+                e.preventDefault();
+                const pin = document.getElementById("input-admin-login-pin").value.trim();
+                if (pin.toUpperCase() === String(portalState.superadminPin || "SUPERADMIN").toUpperCase()) {
+                    portalState.isAdminUnlocked = true;
+                    document.getElementById("admin-login-card").classList.add("hidden");
+                    document.getElementById("admin-dashboard-content").classList.remove("hidden");
+                    document.getElementById("input-new-superadmin-pin").value = portalState.superadminPin;
+                    renderAdminCodesTable();
+                    showToast("Panel Pengaturan_Akses terbuka!");
+                } else {
+                    showToast("PIN Superadmin salah.");
+                }
+            });
+
+            document.getElementById("btn-admin-logout").addEventListener("click", () => {
+                portalState.isAdminUnlocked = false;
+                document.getElementById("input-admin-login-pin").value = "";
+                document.getElementById("admin-login-card").classList.remove("hidden");
+                document.getElementById("admin-dashboard-content").classList.add("hidden");
+            });
+
+            document.getElementById("btn-update-admin-pin").addEventListener("click", async () => {
+                const newPin = document.getElementById("input-new-superadmin-pin").value.trim();
+                if (newPin.length < 4) {
+                    showToast("PIN minimal 4 karakter.");
+                    return;
+                }
+                portalState.superadminPin = newPin;
+                await savePengaturanAksesToSheets();
+            });
+
+            document.getElementById("btn-admin-gen-missing").addEventListener("click", () => {
+                let count = 0;
+                portalState.trees.forEach(t => {
+                    (t.people || []).forEach(p => {
+                        if (!p.accessCode) {
+                            p.accessCode = generateUniqueAccessCode(p.name);
+                            count++;
+                        }
+                    });
+                });
+                renderAdminCodesTable();
+                showToast(count > 0 ? `${count} kode baru dibuat. Klik "Simpan ke Sheets" untuk menyimpan.` : "Semua anggota sudah memiliki kode akses.");
+            });
+
+            document.getElementById("btn-admin-sync-sheets").addEventListener("click", savePengaturanAksesToSheets);
+            document.getElementById("admin-tree-filter").addEventListener("change", renderAdminCodesTable);
+            document.getElementById("admin-search-input").addEventListener("input", renderAdminCodesTable);
+
+            if (getGasUrl()) {
+                loadDatabaseFromSheets(true);
+            }
+        });
+    </script>
+</body>
+</html>
