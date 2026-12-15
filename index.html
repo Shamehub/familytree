@@ -316,9 +316,15 @@
 
                 <div id="popover-notes-box" class="hidden mt-2 p-2 rounded-xl bg-amber-50/80 border border-amber-200/70 text-[11px] text-slate-700 italic leading-relaxed"></div>
 
-                <div id="popover-actions-bar" class="hidden mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-end gap-1.5">
-                    <button type="button" id="btn-popover-add" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px] border border-emerald-200 transition">+ Kerabat</button>
-                    <button type="button" id="btn-popover-edit" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px] transition">✎ Edit Profil</button>
+                <div id="popover-actions-bar" class="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1.5">
+                    <button type="button" id="btn-popover-set-focus" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shadow-2xs transition flex items-center gap-1">
+                        <span>🎯</span>
+                        <span>Jadikan Fokus</span>
+                    </button>
+                    <div id="popover-crud-btns" class="hidden flex items-center gap-1.5 ml-auto">
+                        <button type="button" id="btn-popover-add" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px] border border-emerald-200 transition">+ Kerabat</button>
+                        <button type="button" id="btn-popover-edit" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px] transition">✎ Edit Profil</button>
+                    </div>
                 </div>
             </div>
 
@@ -2128,10 +2134,19 @@
             }
 
             const actionsBar = document.getElementById("popover-actions-bar");
-            if (canEditTargetPerson(person.id, baseTree)) {
-                actionsBar.classList.remove("hidden");
-            } else {
-                actionsBar.classList.add("hidden");
+            const setFocusBtn = document.getElementById("btn-popover-set-focus");
+            const crudBtns = document.getElementById("popover-crud-btns");
+            const isAlreadyFocused = person.id === tree.focusedId;
+            const canEditThisPerson = canEditTargetPerson(person.id, baseTree);
+
+            if (setFocusBtn) {
+                setFocusBtn.classList.toggle("hidden", isAlreadyFocused);
+            }
+            if (crudBtns) {
+                crudBtns.classList.toggle("hidden", !canEditThisPerson);
+            }
+            if (actionsBar) {
+                actionsBar.classList.toggle("hidden", isAlreadyFocused && !canEditThisPerson);
             }
 
             popover.classList.remove("hidden");
@@ -2835,7 +2850,7 @@
                 card.addEventListener("click", (e) => {
                     e.stopPropagation();
                     if (didDragViewport) return;
-                    selectPerson(person.id, true);
+                    showMemberPopover(person.id);
                 });
 
                 nodesContainer.appendChild(card);
@@ -2845,8 +2860,8 @@
             renderDirectory();
             renderTreeSelector();
             if (activePopoverPersonId) {
-                if (activePopoverPersonId === focused.id) {
-                    showMemberPopover(focused.id);
+                if (visibleNodes.has(activePopoverPersonId)) {
+                    showMemberPopover(activePopoverPersonId);
                 } else {
                     closeMemberPopover();
                 }
@@ -5321,14 +5336,28 @@
                 const p = getPerson(activePopoverPersonId);
                 if (p) openPhotoViewer(p);
             });
+            document.getElementById("btn-popover-set-focus")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (!activePopoverPersonId) return;
+                const targetId = activePopoverPersonId;
+                closeMemberPopover();
+                selectPerson(targetId, false);
+                centerOnFocusedNode(false);
+            });
             document.getElementById("btn-popover-add")?.addEventListener("click", (e) => {
                 e.stopPropagation();
+                if (!activePopoverPersonId) return;
+                const targetId = activePopoverPersonId;
                 closeMemberPopover();
+                selectPerson(targetId, false);
                 openAddRelativeModal();
             });
             document.getElementById("btn-popover-edit")?.addEventListener("click", (e) => {
                 e.stopPropagation();
+                if (!activePopoverPersonId) return;
+                const targetId = activePopoverPersonId;
                 closeMemberPopover();
+                selectPerson(targetId, false);
                 openEditPersonModal();
             });
             window.addEventListener("resize", positionMemberPopover);
