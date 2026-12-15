@@ -4937,8 +4937,8 @@
 
             const pad = 48;
             const headerH = 84;
-            const footerH = 40;
-            const contentW = Math.max(760, (maxX - minX) + pad * 2);
+            const footerH = 78;
+            const contentW = Math.max(820, (maxX - minX) + pad * 2);
             const contentH = (maxY - minY) + pad * 2 + headerH + footerH;
             const offsetX = pad - minX + Math.max(0, (contentW - ((maxX - minX) + pad * 2)) / 2);
             const offsetY = headerH + pad - minY;
@@ -5201,9 +5201,63 @@
                 }
             });
 
+            // Gambar 7 kartu statistik jumlah Anak - Sepupu di bagian bawah tengah
+            const kinshipStats = focusedPerson
+                ? computeKinshipStats(focusedPerson.id)
+                : { anak: 0, cucu: 0, cicit: 0, pamanBibi: 0, saudara: 0, keponakan: 0, sepupu: 0 };
+
+            const statItems = [
+                { label: "Anak", value: kinshipStats.anak, color: "#991b1b" },
+                { label: "Cucu", value: kinshipStats.cucu, color: "#991b1b" },
+                { label: "Cicit", value: kinshipStats.cicit, color: "#991b1b" },
+                { label: "Paman/Bibi", value: kinshipStats.pamanBibi, color: "#7e22ce" },
+                { label: "Saudara", value: kinshipStats.saudara, color: "#b45309" },
+                { label: "Keponakan", value: kinshipStats.keponakan, color: "#7e22ce" },
+                { label: "Sepupu", value: kinshipStats.sepupu, color: "#7e22ce" }
+            ];
+
+            const statBoxW = 76;
+            const statBoxH = 44;
+            const statGap = 8;
+            const statsStripPad = 6;
+            const totalStatsInnerW = statItems.length * statBoxW + (statItems.length - 1) * statGap;
+            const stripW = totalStatsInnerW + statsStripPad * 2;
+            const stripH = statBoxH + statsStripPad * 2;
+            const stripX = (contentW - stripW) / 2;
+            const stripY = contentH - stripH - 14;
+
+            drawRoundedRectPath(ctx, stripX, stripY, stripW, stripH, 10);
+            ctx.fillStyle = "rgba(241, 245, 249, 0.92)";
+            ctx.fill();
+            ctx.strokeStyle = "#e2e8f0";
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            statItems.forEach((st, idx) => {
+                const bx = stripX + statsStripPad + idx * (statBoxW + statGap);
+                const by = stripY + statsStripPad;
+
+                drawRoundedRectPath(ctx, bx, by, statBoxW, statBoxH, 7);
+                ctx.fillStyle = "#ffffff";
+                ctx.fill();
+                ctx.strokeStyle = "#e2e8f0";
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                ctx.textAlign = "center";
+                ctx.fillStyle = st.color;
+                ctx.font = "800 14px Inter, sans-serif";
+                ctx.fillText(String(st.value), bx + statBoxW / 2, by + 20);
+
+                ctx.fillStyle = "#64748b";
+                ctx.font = "600 9.5px Inter, sans-serif";
+                ctx.fillText(st.label, bx + statBoxW / 2, by + 35);
+            });
+            ctx.textAlign = "left";
+
             ctx.fillStyle = "#94a3b8";
             ctx.font = "500 10.5px Inter, sans-serif";
-            ctx.fillText("Silsilah Keluarga Online - By BankSAM Digital", 24, contentH - 15);
+            ctx.fillText("Silsilah Keluarga Online - By BankSAM Digital", 24, contentH - 16);
 
             const link = document.createElement("a");
             const safeTitle = (tree.name || "silsilah").toLowerCase().replace(/[^a-z0-9]+/g, "-");
