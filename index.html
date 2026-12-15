@@ -1512,6 +1512,73 @@
             return code;
         }
 
+        function getTreeWithPendingPreview(baseTree) {
+            const tree = baseTree || getActiveTree();
+            const pending = (appState.pendingRequests || []).filter(r => r.treeId === tree.id || r.treeName === tree.name);
+            if (pending.length === 0) {
+                return { tree, pendingPersonIds: new Set() };
+            }
+
+            const clonedTree = {
+                ...tree,
+                people: tree.people.map(p => ({
+                    ...p,
+                    spouses: Array.isArray(p.spouses) ? p.spouses.map(s => ({ ...s })) : []
+                }))
+            };
+            const pendingPersonIds = new Set();
+
+            pending.forEach(req => {
+                const d = req.data || {};
+                if (req.actionType === "add_new_relative" && d.newPerson) {
+                    const focused = getPerson(d.targetId, clonedTree);
+                    if (focused && !clonedTree.people.some(p => p.id === d.newPerson.id)) {
+                        const previewPerson = {
+                            ...d.newPerson,
+                            spouses: Array.isArray(d.newPerson.spouses) ? d.newPerson.spouses.map(s => ({ ...s })) : []
+                        };
+                        clonedTree.people.push(previewPerson);
+                        applyRelationToTarget(focused, previewPerson, d.relType, d.opts || {}, clonedTree);
+                        pendingPersonIds.add(previewPerson.id);
+                    }
+                } else if (req.actionType === "link_existing") {
+                    const focused = getPerson(d.targetId, clonedTree);
+                    const existing = getPerson(d.existingId, clonedTree);
+                    if (focused && existing) {
+                        applyRelationToTarget(focused, existing, d.relType, d.opts || {}, clonedTree);
+                        pendingPersonIds.add(existing.id);
+                    }
+                } else if (req.actionType === "edit_person" && d.personId && d.updatedFields) {
+                    const person = getPerson(d.personId, clonedTree);
+                    if (person) {
+                        Object.assign(person, d.updatedFields);
+                        (d.spouseStatuses || []).forEach(({ spId, status }) => {
+                            const mySp = (person.spouses || []).find(s => s.id === spId);
+                            if (mySp) mySp.status = status;
+                            const spObj = getPerson(spId, clonedTree);
+                            if (spObj && spObj.spouses) {
+                                const theirSp = spObj.spouses.find(s => s.id === person.id);
+                                if (theirSp) theirSp.status = status;
+                            }
+                        });
+                        pendingPersonIds.add(person.id);
+                    }
+                } else if (req.actionType === "delete_person" && d.personId) {
+                    pendingPersonIds.add(d.personId);
+                } else if (req.actionType === "reorder_siblings" && Array.isArray(d.orders)) {
+                    d.orders.forEach(o => {
+                        const p = getPerson(o.id, clonedTree);
+                        if (p) {
+                            p.order = o.order;
+                            pendingPersonIds.add(p.id);
+                        }
+                    });
+                }
+            });
+
+            return { tree: clonedTree, pendingPersonIds };
+        }
+
         async function queuePendingChange(actionType, summary, changePayload) {
             const tree = getActiveTree();
             const nowWib = formatWibDateTime(new Date());
@@ -1529,7 +1596,7 @@
             appState.pendingRequests = appState.pendingRequests || [];
             appState.pendingRequests.push(reqItem);
             saveState(false);
-            updateAuthUI();
+            renderTree();
 
             const gasUrl = getGasUrl();
             if (gasUrl) {
@@ -1539,7 +1606,7 @@
                     console.warn("Pending sync warning:", e);
                 }
             }
-            showToast("Pengajuan pembaruan dikirim ke Superadmin untuk ditinjau!");
+            showToast("Perubahan ditampilkan sementara (transparan) menunggu persetujuan Superadmin!");
         }
 
         // ==========================================
@@ -1644,7 +1711,7 @@
 
         function computeKinshipStats(focusedId) {
             const stats = { anak: 0, cucu: 0, cicit: 0, pamanBibi: 0, saudara: 0, keponakan: 0, sepupu: 0 };
-            const tree = getActiveTree();
+            const { tree } = getTreeWithPendingPreview(getActiveTree());
             const people = tree.people || [];
             const focused = getPerson(focusedId, tree);
             if (!focused) return stats;
@@ -1677,7 +1744,7 @@
             });
             stats.saudara = siblingIds.size;
 
-            const { auntUncleIds, nieceNephewIds, cousinIds } = computeKinshipSets(focused.id);
+            const { auntUncleIds, nieceNephewIds, cousinIds } = computeKinshipSets(focused.id, tree);
             stats.pamanBibi = auntUncleIds.size;
             stats.keponakan = nieceNephewIds.size;
             stats.sepupu = cousinIds.size;
@@ -1694,8 +1761,7 @@
                 box.classList.add("opacity-0");
             }, 2800);
         }
-
-        function computeKinshipSets(focusedId) {
+        function computeKinshipSets(focusedId, treeObj = null) {
             const bloodlineIds = new Set();
             const fullSiblingIds = new Set();
             const halfSiblingIds = new Set();
@@ -1704,7 +1770,8 @@
             const cousinIds = new Set();
             const spouseIds = new Set();
             const inLawIds = new Set();
-            const people = getActiveTree().people;
+            const activeT = treeObj || getTreeWithPendingPreview(getActiveTree()).tree;
+            const people = activeT.people;
 
             if (!focusedId) {
                 return { bloodlineIds, fullSiblingIds, halfSiblingIds, nieceNephewIds, auntUncleIds, cousinIds, spouseIds, inLawIds };
@@ -1712,7 +1779,7 @@
             bloodlineIds.add(focusedId);
 
             function walkUp(id) {
-                const p = getPerson(id);
+                const p = getPerson(id, activeT);
                 if (!p) return;
                 if (p.fatherId && !bloodlineIds.has(p.fatherId)) {
                     bloodlineIds.add(p.fatherId);
@@ -1736,7 +1803,7 @@
             walkUp(focusedId);
             walkDown(focusedId);
 
-            const focused = getPerson(focusedId);
+            const focused = getPerson(focusedId, activeT);
             if (focused) {
                 (focused.spouses || []).forEach(s => {
                     if (s && s.id) spouseIds.add(s.id);
@@ -1775,7 +1842,7 @@
 
                 siblings.forEach(sib => markDescendants(sib.id, nieceNephewIds));
 
-                const parents = [getPerson(focused.fatherId), getPerson(focused.motherId)].filter(Boolean);
+                const parents = [getPerson(focused.fatherId, activeT), getPerson(focused.motherId, activeT)].filter(Boolean);
                 parents.forEach(par => {
                     const auntsUncles = people.filter(p =>
                         p.id !== par.id &&
@@ -1798,14 +1865,14 @@
 
             return { bloodlineIds, fullSiblingIds, halfSiblingIds, nieceNephewIds, auntUncleIds, cousinIds, spouseIds, inLawIds };
         }
-
-        function getKinshipRelationLabel(focusedId, targetId) {
-            const focused = getPerson(focusedId);
-            const target = getPerson(targetId);
+        function getKinshipRelationLabel(focusedId, targetId, treeObj = null) {
+            const activeT = treeObj || getTreeWithPendingPreview(getActiveTree()).tree;
+            const focused = getPerson(focusedId, activeT);
+            const target = getPerson(targetId, activeT);
             if (!focused || !target) return "";
             if (focused.id === target.id) return "Fokus";
 
-            const people = getActiveTree().people;
+            const people = activeT.people;
             const isFemale = target.gender === "F";
 
             const directSpouse = (focused.spouses || []).find(s => s.id === target.id);
@@ -1820,10 +1887,10 @@
                 dist.set(startId, 0);
                 while (queue.length > 0) {
                     const { id, d } = queue.shift();
-                    const p = getPerson(id);
+                    const p = getPerson(id, activeT);
                     if (!p) continue;
                     [p.fatherId, p.motherId].forEach(pid => {
-                        if (pid && getPerson(pid) && !dist.has(pid)) {
+                        if (pid && getPerson(pid, activeT) && !dist.has(pid)) {
                             dist.set(pid, d + 1);
                             queue.push({ id: pid, d: d + 1 });
                         }
@@ -1927,7 +1994,7 @@
             const myChildren = people.filter(c => c.fatherId === focused.id || c.motherId === focused.id);
             for (const child of myChildren) {
                 for (const childSp of (child.spouses || [])) {
-                    const childSpObj = getPerson(childSp.id);
+                    const childSpObj = getPerson(childSp.id, activeT);
                     if (childSpObj && (childSpObj.fatherId === target.id || childSpObj.motherId === target.id)) {
                         return "Besan";
                     }
@@ -1987,20 +2054,22 @@
         }
 
         function showMemberPopover(personId) {
-            const tree = getActiveTree();
+            const baseTree = getActiveTree();
+            const { tree, pendingPersonIds } = getTreeWithPendingPreview(baseTree);
             const person = getPerson(personId, tree);
             const popover = document.getElementById("member-floating-popover");
             if (!person || !popover) return;
 
             activePopoverPersonId = person.id;
+            const isPendingItem = pendingPersonIds.has(person.id);
 
             const avatar = document.getElementById("popover-avatar");
             avatar.onerror = () => { avatar.onerror = null; avatar.src = getAvatarFallback(person); };
             avatar.src = resolvePhotoUrl(person.photo, person);
 
             const relBadge = document.getElementById("popover-rel-badge");
-            const relLabel = getKinshipRelationLabel(tree.focusedId, person.id) || "Anggota";
-            relBadge.textContent = relLabel;
+            const relLabel = getKinshipRelationLabel(tree.focusedId, person.id, tree) || "Anggota";
+            relBadge.textContent = isPendingItem ? `${relLabel} • Menunggu ACC` : relLabel;
 
             document.getElementById("popover-name").textContent = person.status === "deceased" ? `${person.name} (ALM)` : person.name;
 
@@ -2059,7 +2128,7 @@
             }
 
             const actionsBar = document.getElementById("popover-actions-bar");
-            if (canEditTargetPerson(person.id, tree)) {
+            if (canEditTargetPerson(person.id, baseTree)) {
                 actionsBar.classList.remove("hidden");
             } else {
                 actionsBar.classList.add("hidden");
@@ -2103,7 +2172,8 @@
         }
 
         function renderTree() {
-            const tree = getActiveTree();
+            const baseTree = getActiveTree();
+            const { tree, pendingPersonIds } = getTreeWithPendingPreview(baseTree);
             const linesSvg = document.getElementById("tree-lines-svg");
             const nodesContainer = document.getElementById("tree-nodes-container");
             const emptyOverlay = document.getElementById("empty-state-overlay");
@@ -2146,11 +2216,12 @@
             }
 
             emptyOverlay.classList.add("hidden");
-            const focused = getPerson(tree.focusedId) || tree.people[0];
+            const focused = getPerson(tree.focusedId, tree) || tree.people[0];
+            baseTree.focusedId = focused.id;
             tree.focusedId = focused.id;
 
-            const { bloodlineIds, fullSiblingIds, halfSiblingIds, nieceNephewIds, auntUncleIds, cousinIds, spouseIds } = computeKinshipSets(focused.id);
-            const editableIds = getEditableLineageIds(tree);
+            const { bloodlineIds, fullSiblingIds, halfSiblingIds, nieceNephewIds, auntUncleIds, cousinIds, spouseIds } = computeKinshipSets(focused.id, tree);
+            const editableIds = getEditableLineageIds(baseTree);
 
             const visibleNodes = new Map();
 
@@ -2158,7 +2229,7 @@
                 const allowSpouse = isDirectLineOwner ? viewState.showSpouses : viewState.showInlaws;
                 if (!allowSpouse || !person.spouses) return;
                 person.spouses.forEach(sp => {
-                    const spObj = getPerson(sp.id);
+                    const spObj = getPerson(sp.id, tree);
                     if (spObj && !visibleNodes.has(spObj.id)) {
                         visibleNodes.set(spObj.id, { person: spObj, gen, x: 0, y: 0 });
                     }
@@ -2170,8 +2241,8 @@
                 if (!visibleNodes.has(person.id)) {
                     visibleNodes.set(person.id, { person, gen, x: 0, y: 0 });
                 }
-                const father = getPerson(person.fatherId);
-                const mother = getPerson(person.motherId);
+                const father = getPerson(person.fatherId, tree);
+                const mother = getPerson(person.motherId, tree);
                 if (father && Math.abs(gen - 1) <= viewState.ancestorDepth) {
                     collectAncestors(father, gen - 1);
                 }
@@ -2475,6 +2546,9 @@
                     line.setAttribute("y2", yMid);
                     line.setAttribute("stroke", lineColor);
                     line.setAttribute("stroke-width", bothBloodline ? "3" : "2.5");
+                    if (pendingPersonIds.has(leftNode.person.id) || pendingPersonIds.has(rightNode.person.id)) {
+                        line.setAttribute("stroke-opacity", "0.45");
+                    }
                     if (sp.status === "divorced") {
                         line.setAttribute("stroke-dasharray", "4,4");
                     }
@@ -2643,6 +2717,9 @@
                     dropLine.setAttribute("stroke", dropColor);
                     dropLine.setAttribute("stroke-width", dropWidth);
                     dropLine.setAttribute("stroke-linecap", "round");
+                    if (pendingPersonIds.has(p.id)) {
+                        dropLine.setAttribute("stroke-opacity", "0.45");
+                    }
                     linesSvg.appendChild(dropLine);
 
                     if (childCenters.length > 1) {
@@ -2651,6 +2728,9 @@
                         nodeDot.setAttribute("cy", busY);
                         nodeDot.setAttribute("r", "2.6");
                         nodeDot.setAttribute("fill", dropColor);
+                        if (pendingPersonIds.has(p.id)) {
+                            nodeDot.setAttribute("fill-opacity", "0.45");
+                        }
                         linesSvg.appendChild(nodeDot);
                     }
                 });
@@ -2664,6 +2744,7 @@
                 const isCollateral = nieceNephewIds.has(person.id) || auntUncleIds.has(person.id) || cousinIds.has(person.id);
                 const isDirectSpouse = spouseIds.has(person.id);
                 const isEditableByMember = isMemberAuthenticated() && editableIds.has(person.id);
+                const isPendingApproval = pendingPersonIds.has(person.id);
 
                 if (isFocused) {
                     lastFocusedCoords = { x: node.x + CARD_W / 2, y: node.y + CARD_H / 2 };
@@ -2687,12 +2768,16 @@
                     cardStyle = "bg-pink-50/90 border-pink-600 shadow-xs";
                 }
 
-                card.className = `absolute top-0 left-0 rounded-xl border-2 px-2.5 py-2 flex items-center gap-2.5 cursor-pointer transition-shadow select-none ${cardStyle}`;
+                const pendingVisualClass = isPendingApproval ? "opacity-55 border-dashed ring-2 ring-amber-400/70" : "";
+                card.className = `absolute top-0 left-0 rounded-xl border-2 px-2.5 py-2 flex items-center gap-2.5 cursor-pointer transition-all select-none ${cardStyle} ${pendingVisualClass}`;
+                if (isPendingApproval) {
+                    card.title = "Perubahan ini menunggu persetujuan Superadmin";
+                }
 
                 const avatarUrl = resolvePhotoUrl(person.photo, person);
                 const fallbackUrl = getAvatarFallback(person);
                 const ageText = calculateAgeText(person);
-                const kinshipLabel = getKinshipRelationLabel(focused.id, person.id);
+                const kinshipLabel = getKinshipRelationLabel(focused.id, person.id, tree);
                 const isDeceased = person.status === "deceased";
 
                 let tagClass = "bg-sky-700 text-white";
@@ -2706,8 +2791,12 @@
                     ? `<span class="inline-block text-[7.5px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-slate-700 text-white shrink-0">ALM</span>`
                     : "";
 
-                const statusBadgeHtml = (kinshipLabel || isDeceased)
-                    ? `<div class="flex items-center gap-1 mb-0.5 min-w-0">${kinshipLabel ? `<span class="inline-block text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded ${tagClass} truncate">${escapeHtml(kinshipLabel)}</span>` : ""}${deceasedPillHtml}${isEditableByMember ? '<span title="Dapat diedit oleh kode akses Anda" class="text-[9px] shrink-0">🔑</span>' : ''}</div>`
+                const pendingPillHtml = isPendingApproval
+                    ? `<span class="inline-block text-[7px] font-extrabold uppercase px-1.5 py-0.2 rounded bg-amber-500 text-white shrink-0">MENUNGGU ACC</span>`
+                    : "";
+
+                const statusBadgeHtml = (kinshipLabel || isDeceased || isPendingApproval)
+                    ? `<div class="flex items-center gap-1 mb-0.5 min-w-0">${kinshipLabel ? `<span class="inline-block text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.2 rounded ${tagClass} truncate">${escapeHtml(kinshipLabel)}</span>` : ""}${deceasedPillHtml}${pendingPillHtml}${isEditableByMember && !isPendingApproval ? '<span title="Dapat diedit oleh kode akses Anda" class="text-[9px] shrink-0">🔑</span>' : ''}</div>`
                     : "";
 
                 const avatarBorder = isFocused
@@ -2765,9 +2854,10 @@
         }
 
         function selectPerson(personId, openPopover = false) {
-            const tree = getActiveTree();
-            if (!getPerson(personId)) return;
-            tree.focusedId = personId;
+            const baseTree = getActiveTree();
+            const { tree } = getTreeWithPendingPreview(baseTree);
+            if (!getPerson(personId, tree)) return;
+            baseTree.focusedId = personId;
             if (openPopover) {
                 activePopoverPersonId = personId;
             } else {
@@ -2849,10 +2939,10 @@
         // 4. DIRECTORY PANEL (SORTED BY BIRTH YEAR)
         // ==========================================
         function renderDirectory() {
-            const tree = getActiveTree();
+            const { tree, pendingPersonIds } = getTreeWithPendingPreview(getActiveTree());
             const container = document.getElementById("directory-list");
             const searchQuery = document.getElementById("directory-search").value.trim().toLowerCase();
-            const { bloodlineIds, halfSiblingIds, nieceNephewIds, auntUncleIds, cousinIds, spouseIds } = computeKinshipSets(tree.focusedId);
+            const { bloodlineIds, halfSiblingIds, nieceNephewIds, auntUncleIds, cousinIds, spouseIds } = computeKinshipSets(tree.focusedId, tree);
 
             const totalAll = tree.people.length;
             const totalDeceased = tree.people.filter(p => p.status === "deceased").length;
@@ -2897,11 +2987,12 @@
                 const isCollateral = nieceNephewIds.has(p.id) || auntUncleIds.has(p.id) || cousinIds.has(p.id);
                 const isDirectSpouse = spouseIds.has(p.id);
                 const isDeceased = p.status === "deceased";
+                const isPendingItem = pendingPersonIds.has(p.id);
                 const year = extractBirthYear(p);
 
                 const row = document.createElement("button");
                 row.type = "button";
-                let rowClass = "w-full px-3 py-2 text-left flex items-center gap-2.5 transition ";
+                let rowClass = `w-full px-3 py-2 text-left flex items-center gap-2.5 transition ${isPendingItem ? "opacity-60" : ""} `;
                 if (isFocused) {
                     rowClass += "bg-emerald-100/90 hover:bg-emerald-200/70 border-l-4 border-emerald-600";
                 } else if (isBloodline) {
@@ -2917,7 +3008,7 @@
                 }
                 row.className = rowClass;
 
-                const kinshipLabel = getKinshipRelationLabel(tree.focusedId, p.id);
+                const kinshipLabel = getKinshipRelationLabel(tree.focusedId, p.id, tree);
                 let badgeClass = "bg-sky-700 text-white";
                 if (isFocused) badgeClass = "bg-emerald-600 text-white";
                 else if (isBloodline) badgeClass = "bg-red-800 text-white";
@@ -2943,6 +3034,7 @@
                         <div class="flex items-center gap-1">
                             <span class="font-semibold text-xs text-slate-800 truncate">${escapeHtml(p.name)}</span>
                             ${isDeceased ? '<span class="text-[8px] font-extrabold uppercase px-1 py-0.2 rounded bg-slate-700 text-white shrink-0">ALM</span>' : ''}
+                            ${isPendingItem ? '<span class="text-[8px] font-extrabold uppercase px-1 py-0.2 rounded bg-amber-500 text-white shrink-0">ACC</span>' : ''}
                         </div>
                         <div class="text-[10px] text-slate-500 truncate">${escapeHtml(subText)}</div>
                     </div>
