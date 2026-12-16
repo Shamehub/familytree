@@ -158,8 +158,8 @@
             <span class="font-semibold text-slate-700">Menantu / Ipar (Non-Sedarah)</span>
         </div>
     </div>
-    
 
+    
     <!-- Desktop Filter & Display Options Bar (Hidden on Mobile, moved to Mobile Left Sidebar) -->
     <div id="desktop-filter-bar" class="hidden md:flex bg-white border-b border-slate-200 px-3 py-1.5 items-center justify-between gap-2 overflow-x-auto shrink-0 z-10 text-xs">
         <div id="filter-controls-wrapper" class="flex items-center gap-2 shrink-0">
@@ -5872,6 +5872,23 @@
             document.getElementById("btn-toggle-mobile-sidebar").addEventListener("click", () => toggleMobileLeftSidebar());
             document.getElementById("btn-edge-open-sidebar").addEventListener("click", () => toggleMobileLeftSidebar(true));
             document.getElementById("btn-close-mobile-sidebar").addEventListener("click", () => toggleMobileLeftSidebar(false));
+
+            // Otomatis sembunyikan sidebar mobile saat diklik/disentuh di luar area sidebar
+            const handleOutsideMobileSidebar = (e) => {
+                if (window.innerWidth >= 768 || !viewState.mobileSidebarOpen) return;
+                const sidebar = document.getElementById("mobile-left-sidebar");
+                const toggleBtn = document.getElementById("btn-toggle-mobile-sidebar");
+                const edgeBtn = document.getElementById("btn-edge-open-sidebar");
+                if (
+                    sidebar && !sidebar.contains(e.target) &&
+                    (!toggleBtn || !toggleBtn.contains(e.target)) &&
+                    (!edgeBtn || !edgeBtn.contains(e.target))
+                ) {
+                    toggleMobileLeftSidebar(false);
+                }
+            };
+            document.addEventListener("mousedown", handleOutsideMobileSidebar);
+            document.addEventListener("touchstart", handleOutsideMobileSidebar, { passive: true });
 
             document.getElementById("btn-toggle-directory").addEventListener("click", () => toggleDirectoryPanel());
             document.getElementById("btn-close-directory").addEventListener("click", () => toggleDirectoryPanel(false));
