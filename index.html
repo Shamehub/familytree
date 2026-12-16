@@ -2867,10 +2867,11 @@
             });
 
             // Tata letak pohon berbasis cabang keluarga (Subtree-clustered layout)
-            // agar setiap pasangan orang tua berada tepat di tengah atas anak-anaknya tanpa garis silang
+            // agar setiap pasangan orang tua berada tepat di tengah atas anak-anaknya (termasuk saudara tiri seayah/seibu) tanpa garis silang
             const sortedGens = Array.from(gensMap.keys()).sort((a, b) => a - b);
             const nodeWidthCache = new Map();
             const childrenClusterCache = new Map();
+            const claimedChildIds = new Set();
 
             function getParentPairKey(person) {
                 const fId = person.fatherId && visibleNodes.has(person.fatherId) ? person.fatherId : "";
@@ -2917,12 +2918,18 @@
                     selfCoupleW += SPOUSE_GAP + CARD_W;
                 });
 
+                // Sertakan seluruh anggota unit pasangan (ayah & ibu) agar anak dari salah satu orang tua (saudara tiri) tetap berkelompok di bawah unit ini
+                const unitParentIds = new Set([primaryNode.person.id, ...spouses.map(sp => sp.person.id)]);
+
                 const childNodes = [];
                 const seenChild = new Set();
                 visibleNodes.forEach(cand => {
-                    if (cand.gen !== gen + 1 || seenChild.has(cand.person.id)) return;
-                    if (cand.person.fatherId === primaryNode.person.id || cand.person.motherId === primaryNode.person.id) {
+                    if (cand.gen !== gen + 1 || seenChild.has(cand.person.id) || claimedChildIds.has(cand.person.id)) return;
+                    const hasFatherInUnit = Boolean(cand.person.fatherId && unitParentIds.has(cand.person.fatherId));
+                    const hasMotherInUnit = Boolean(cand.person.motherId && unitParentIds.has(cand.person.motherId));
+                    if (hasFatherInUnit || hasMotherInUnit) {
                         seenChild.add(cand.person.id);
+                        claimedChildIds.add(cand.person.id);
                         childNodes.push(cand);
                     }
                 });
@@ -4129,14 +4136,13 @@
                     relPerson.fatherId = focused.id;
                     if (otherParentId) relPerson.motherId = otherParentId;
                 }
-                const maxOrder = tree.people
-                    .filter(c => c.fatherId === focused.id || c.motherId === focused.id)
-                    .reduce((m, c) => Math.max(m, c.order || 0), 0);
-                relPerson.order = maxOrder + 1;
             } else if (relType === "sibling") {
+                const pos = opts.siblingPos !== undefined
+                    ? opts.siblingPos
+                    : (document.querySelector('input[name="sibling-pos"]:checked')?.value || "younger");
                 if (!focused.fatherId && !focused.motherId) {
                     const autoFather = {
-                        id: "p_" + (Date.now() - 2),
+                        id: "p_auto_" + Date.now(),
                         name: "Ayah " + focused.name.split(" ")[0],
                         gender: "M",
                         birth: "",
@@ -4146,44 +4152,34 @@
                         motherId: null,
                         spouses: [],
                         location: "",
-                        notes: "",
+                        notes: "Dibuat otomatis untuk menghubungkan saudara kandung",
                         photo: "",
                         order: 1,
-                        accessCode: ""
+                        accessCode: generateUniqueAccessCode("AYH")
                     };
                     tree.people.push(autoFather);
                     focused.fatherId = autoFather.id;
                 }
                 relPerson.fatherId = focused.fatherId;
                 relPerson.motherId = focused.motherId;
-
-                const pos = opts.siblingPos !== undefined
-                    ? opts.siblingPos
-                    : (document.querySelector('input[name="sibling-pos"]:checked')?.value || "younger");
-                const siblings = tree.people
-                    .filter(s => s.id !== relPerson.id && ((s.fatherId && s.fatherId === focused.fatherId) || (s.motherId && s.motherId === focused.motherId)))
-                    .sort((a, b) => (a.order || 0) - (b.order || 0));
-
-                const targetIdx = siblings.findIndex(s => s.id === focused.id);
-                const insertIdx = pos === "older" ? Math.max(0, targetIdx) : targetIdx + 1;
-                siblings.splice(insertIdx, 0, relPerson);
-                siblings.forEach((s, idx) => { s.order = idx + 1; });
+                relPerson.order = pos === "older" ? (focused.order || 1) - 1 : (focused.order || 1) + 1;
             }
         }
 
         async function handleAddNewSubmit(e) {
             e.preventDefault();
-            if (!selectedAddRelType) return;
+            if (!selectedAddRelType) {
+                showToast("Pilih jenis hubungan terlebih dahulu.");
+                return;
+            }
             const tree = getActiveTree();
             const focused = getPerson(tree.focusedId);
-            if (!focused) return;
-
-            if (!canEditTargetPerson(focused.id, tree)) {
-                showToast("Akses ditolak: Bukan garis keturunan Anda.");
+            if (!focused || !canEditTargetPerson(focused.id, tree)) {
+                showToast("Akses ditolak untuk cabang keluarga ini.");
                 return;
             }
             if (selectedAddRelType === "parent" && !isSuperadmin()) {
-                showToast("Hanya Superadmin yang dapat menambahkan Orang Tua (leluhur).");
+                showToast("Hanya Superadmin yang dapat menambahkan Orang Tua di atas.");
                 return;
             }
 
@@ -4191,7 +4187,7 @@
             if (!name) return;
 
             const submitBtn = document.getElementById("btn-submit-add-new");
-            setButtonSavingAnimation(submitBtn, true, "Menyimpan data...");
+            setButtonSavingAnimation(submitBtn, true, "Menyimpan kerabat...");
 
             try {
                 const gender = document.getElementById("new-gender").value;
@@ -4219,26 +4215,26 @@
                     location,
                     notes: "",
                     photo,
-                    order: 1,
+                    order: tree.people.length + 1,
                     accessCode: generateUniqueAccessCode(name)
                 };
 
                 const otherParentId = selectedAddRelType === "child"
-                    ? (document.getElementById("select-child-other-parent")?.value || null)
+                    ? (document.getElementById("select-child-other-parent").value || null)
                     : null;
                 const siblingPos = selectedAddRelType === "sibling"
                     ? (document.querySelector('input[name="sibling-pos"]:checked')?.value || "younger")
-                    : null;
+                    : "younger";
 
-                const errMsg = validateRelationship(focused, newPerson, selectedAddRelType, otherParentId);
-                if (errMsg) {
-                    showToast(errMsg);
+                const validationError = validateRelationship(focused, newPerson, selectedAddRelType, otherParentId);
+                if (validationError) {
+                    showToast(validationError);
                     return;
                 }
 
                 if (isSuperadmin()) {
                     tree.people.push(newPerson);
-                    applyRelationToTarget(focused, newPerson, selectedAddRelType, { otherParentId, siblingPos }, tree);
+                    applyRelationToTarget(focused, newPerson, selectedAddRelType, { otherParentId, siblingPos });
                     closeModal("modal-add-relative");
                     saveState(true);
                     renderTree();
@@ -4248,7 +4244,7 @@
                     closeModal("modal-add-relative");
                     await queuePendingChange(
                         "add_new_relative",
-                        `Tambah ${relLabelMap[selectedAddRelType] || selectedAddRelType} baru "${name}" untuk ${focused.name}`,
+                        `Tambah ${relLabelMap[selectedAddRelType] || selectedAddRelType} "${name}" untuk ${focused.name}`,
                         {
                             targetId: focused.id,
                             relType: selectedAddRelType,
@@ -4267,49 +4263,47 @@
             if (!selectedAddRelType) return;
             const tree = getActiveTree();
             const focused = getPerson(tree.focusedId);
-            if (!focused) return;
-
-            if (!canEditTargetPerson(focused.id, tree)) {
-                showToast("Akses ditolak: Bukan garis keturunan Anda.");
+            if (!focused || !canEditTargetPerson(focused.id, tree)) {
+                showToast("Akses ditolak untuk cabang keluarga ini.");
                 return;
             }
             if (selectedAddRelType === "parent" && !isSuperadmin()) {
-                showToast("Hanya Superadmin yang dapat menautkan Orang Tua.");
+                showToast("Hanya Superadmin yang dapat menautkan Orang Tua di atas.");
                 return;
             }
 
             const existingId = document.getElementById("select-existing-person").value;
-            const existing = getPerson(existingId);
-            if (!existing) return;
+            const relPerson = getPerson(existingId);
+            if (!relPerson || !focused) return;
 
             const otherParentId = selectedAddRelType === "child"
-                ? (document.getElementById("select-child-other-parent")?.value || null)
+                ? (document.getElementById("select-child-other-parent").value || null)
                 : null;
             const siblingPos = selectedAddRelType === "sibling"
                 ? (document.querySelector('input[name="sibling-pos"]:checked')?.value || "younger")
-                : null;
+                : "younger";
 
-            const errMsg = validateRelationship(focused, existing, selectedAddRelType, otherParentId);
-            if (errMsg) {
-                showToast(errMsg);
+            const validationError = validateRelationship(focused, relPerson, selectedAddRelType, otherParentId);
+            if (validationError) {
+                showToast(validationError);
                 return;
             }
 
             if (isSuperadmin()) {
-                applyRelationToTarget(focused, existing, selectedAddRelType, { otherParentId, siblingPos }, tree);
+                applyRelationToTarget(focused, relPerson, selectedAddRelType, { otherParentId, siblingPos });
                 closeModal("modal-add-relative");
                 saveState(true);
                 renderTree();
-                showToast(`Hubungan dengan ${existing.name} berhasil ditautkan!`);
+                showToast(`${relPerson.name} berhasil ditautkan!`);
             } else {
                 const relLabelMap = { parent: "Orang Tua", spouse: "Pasangan", child: "Anak", sibling: "Saudara" };
                 closeModal("modal-add-relative");
                 await queuePendingChange(
                     "link_existing",
-                    `Tautkan ${relLabelMap[selectedAddRelType] || selectedAddRelType} "${existing.name}" ke ${focused.name}`,
+                    `Tautkan ${relPerson.name} sebagai ${relLabelMap[selectedAddRelType] || selectedAddRelType} dari ${focused.name}`,
                     {
                         targetId: focused.id,
-                        existingId: existing.id,
+                        existingId: relPerson.id,
                         relType: selectedAddRelType,
                         opts: { otherParentId, siblingPos }
                     }
@@ -4318,19 +4312,18 @@
         }
 
         function openEditPersonModal() {
-            const baseTree = getActiveTree();
-            const { tree } = getTreeWithPendingPreview(baseTree);
-            const person = getPerson(tree.focusedId, tree);
+            const tree = getActiveTree();
+            const person = getPerson(tree.focusedId);
             if (!person) return;
 
-            if (!canEditTargetPerson(person.id, baseTree)) {
+            if (!canEditTargetPerson(person.id, tree)) {
                 showToast("Anda hanya dapat mengedit profil pada garis keturunan Anda.");
                 return;
             }
 
             document.getElementById("edit-id").value = person.id;
             document.getElementById("edit-name").value = person.name;
-            document.getElementById("edit-gender").value = person.gender;
+            document.getElementById("edit-gender").value = person.gender || "M";
             document.getElementById("edit-birth").value = normalizeDateStringWIB(person.birth);
             document.getElementById("edit-status").value = person.status || "alive";
             document.getElementById("edit-death").value = normalizeDateStringWIB(person.death);
@@ -4338,31 +4331,31 @@
             document.getElementById("edit-notes").value = person.notes || "";
             document.getElementById("edit-photo-file").value = "";
 
-            const previewImg = document.getElementById("edit-photo-preview");
-            previewImg.onerror = () => { previewImg.onerror = null; previewImg.src = getAvatarFallback(person); };
-            previewImg.src = resolvePhotoUrl(person.photo, person);
+            const preview = document.getElementById("edit-photo-preview");
+            preview.onerror = () => { preview.onerror = null; preview.src = getAvatarFallback(person); };
+            preview.src = resolvePhotoUrl(person.photo, person);
 
-            const spSection = document.getElementById("edit-spouses-section");
-            const spList = document.getElementById("edit-spouses-list");
-            spList.innerHTML = "";
+            const spouseSec = document.getElementById("edit-spouses-section");
+            const spouseList = document.getElementById("edit-spouses-list");
             if (person.spouses && person.spouses.length > 0) {
-                spSection.classList.remove("hidden");
+                spouseSec.classList.remove("hidden");
+                spouseList.innerHTML = "";
                 person.spouses.forEach(sp => {
-                    const spObj = getPerson(sp.id, tree);
+                    const spObj = getPerson(sp.id);
                     if (!spObj) return;
                     const div = document.createElement("div");
                     div.className = "flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs";
                     div.innerHTML = `
-                        <span class="font-semibold text-slate-700">${escapeHtml(spObj.name)}</span>
-                        <select data-spouse-id="${spObj.id}" class="spouse-status-select bg-white border border-slate-300 rounded-md px-2 py-1 text-xs font-medium">
+                        <span class="font-semibold text-slate-800">${escapeHtml(spObj.name)}</span>
+                        <select data-spouse-id="${sp.id}" class="spouse-status-sel px-2 py-1 rounded border border-slate-300 bg-white text-[11px] font-medium">
                             <option value="married" ${sp.status !== "divorced" ? "selected" : ""}>Menikah</option>
-                            <option value="divorced" ${sp.status === "divorced" ? "selected" : ""}>Cerai (Putus-putus)</option>
+                            <option value="divorced" ${sp.status === "divorced" ? "selected" : ""}>Cerai</option>
                         </select>
                     `;
-                    spList.appendChild(div);
+                    spouseList.appendChild(div);
                 });
             } else {
-                spSection.classList.add("hidden");
+                spouseSec.classList.add("hidden");
             }
 
             openModal("modal-edit-person");
@@ -4370,13 +4363,13 @@
 
         async function handleEditPersonSubmit(e) {
             e.preventDefault();
-            const baseTree = getActiveTree();
+            const tree = getActiveTree();
             const id = document.getElementById("edit-id").value;
-            const person = getPerson(id, baseTree);
+            const person = getPerson(id);
             if (!person) return;
 
-            if (!canEditTargetPerson(person.id, baseTree)) {
-                showToast("Akses ditolak: Bukan garis keturunan Anda.");
+            if (!canEditTargetPerson(person.id, tree)) {
+                showToast("Akses ditolak untuk mengedit anggota ini.");
                 return;
             }
 
@@ -4384,8 +4377,9 @@
             setButtonSavingAnimation(submitBtn, true, "Menyimpan perubahan...");
 
             try {
+                const newName = document.getElementById("edit-name").value.trim() || person.name;
                 const updatedFields = {
-                    name: document.getElementById("edit-name").value.trim() || person.name,
+                    name: newName,
                     gender: document.getElementById("edit-gender").value,
                     birth: document.getElementById("edit-birth").value.trim(),
                     status: document.getElementById("edit-status").value,
@@ -4395,23 +4389,23 @@
                     photo: person.photo || ""
                 };
 
-                const spouseStatuses = [];
-                document.querySelectorAll(".spouse-status-select").forEach(sel => {
-                    spouseStatuses.push({ spId: sel.dataset.spouseId, status: sel.value });
-                });
-
                 const fileInput = document.getElementById("edit-photo-file");
                 if (fileInput.files && fileInput.files[0]) {
                     setButtonSavingAnimation(submitBtn, true, "Mengunggah foto...");
                     updatedFields.photo = await processPhotoUpload(fileInput.files[0], updatedFields.name);
                 }
 
+                const spouseStatuses = [];
+                document.querySelectorAll(".spouse-status-sel").forEach(sel => {
+                    spouseStatuses.push({ spId: sel.dataset.spouseId, status: sel.value });
+                });
+
                 if (isSuperadmin()) {
                     Object.assign(person, updatedFields);
                     spouseStatuses.forEach(({ spId, status }) => {
-                        const mySp = (person.spouses || []).find(s => s.id === spId);
+                        const mySp = person.spouses.find(s => s.id === spId);
                         if (mySp) mySp.status = status;
-                        const spObj = getPerson(spId, baseTree);
+                        const spObj = getPerson(spId);
                         if (spObj && spObj.spouses) {
                             const theirSp = spObj.spouses.find(s => s.id === person.id);
                             if (theirSp) theirSp.status = status;
@@ -4425,7 +4419,7 @@
                     closeModal("modal-edit-person");
                     await queuePendingChange(
                         "edit_person",
-                        `Edit profil "${updatedFields.name}"`,
+                        `Perbarui profil "${person.name}"`,
                         {
                             personId: person.id,
                             updatedFields,
@@ -4441,128 +4435,115 @@
         async function handleDeleteCurrentPerson() {
             const tree = getActiveTree();
             const id = document.getElementById("edit-id").value;
-            const target = getPerson(id);
-            if (!target) return;
+            const person = getPerson(id);
+            if (!person) return;
 
-            if (!canEditTargetPerson(id, tree)) {
-                showToast("Anda tidak memiliki izin menghapus anggota ini.");
+            if (!canEditTargetPerson(person.id, tree)) {
+                showToast("Akses ditolak untuk menghapus anggota ini.");
                 return;
             }
 
             if (isSuperadmin()) {
-                if (tree.people.length <= 1) {
-                    tree.people = [];
-                    tree.focusedId = null;
-                    closeModal("modal-edit-person");
-                    saveState(true);
-                    renderTree();
-                    showToast("Anggota terakhir dihapus. Silsilah siap dimulai ulang.");
-                    return;
-                }
-
-                tree.people.forEach(p => {
-                    if (p.fatherId === id) p.fatherId = null;
-                    if (p.motherId === id) p.motherId = null;
-                    if (p.spouses) {
-                        p.spouses = p.spouses.filter(s => s.id !== id);
-                    }
-                });
-
-                tree.people = tree.people.filter(p => p.id !== id);
-                tree.focusedId = tree.people[0].id;
-
+                executeDeletePersonFromTree(tree, id);
                 closeModal("modal-edit-person");
                 saveState(true);
                 renderTree();
-                centerOnFocusedNode(false);
-                showToast("Anggota berhasil dihapus dari silsilah.");
+                showToast("Anggota keluarga dihapus.");
             } else {
                 closeModal("modal-edit-person");
                 await queuePendingChange(
                     "delete_person",
-                    `Hapus anggota "${target.name}" dari silsilah`,
-                    { personId: id, personName: target.name }
+                    `Hapus anggota "${person.name}"`,
+                    { personId: person.id, personName: person.name }
                 );
             }
         }
 
-        function openReorderSiblingsModal() {
-            const baseTree = getActiveTree();
-            const { tree } = getTreeWithPendingPreview(baseTree);
-            const focused = getPerson(tree.focusedId, tree);
+        function executeDeletePersonFromTree(tree, id) {
+            if (!tree || !id) return;
+            tree.people = tree.people.filter(p => p.id !== id);
+            tree.people.forEach(p => {
+                if (p.fatherId === id) p.fatherId = null;
+                if (p.motherId === id) p.motherId = null;
+                if (p.spouses) p.spouses = p.spouses.filter(s => s.id !== id);
+            });
+            if (tree.focusedId === id) {
+                tree.focusedId = tree.people.length > 0 ? tree.people[0].id : null;
+            }
+        }
+
+        function openReorderModal() {
+            const tree = getActiveTree();
+            const focused = getPerson(tree.focusedId);
             if (!focused) return;
 
             const siblings = tree.people
                 .filter(p =>
-                    p.id === focused.id ||
                     (focused.fatherId && p.fatherId === focused.fatherId) ||
-                    (focused.motherId && p.motherId === focused.motherId)
+                    (focused.motherId && p.motherId === focused.motherId) ||
+                    p.id === focused.id
                 )
                 .sort((a, b) => (a.order || 0) - (b.order || 0));
 
-            const list = document.getElementById("reorder-list");
-            list.innerHTML = "";
+            const listEl = document.getElementById("reorder-list");
+            listEl.innerHTML = "";
 
             if (siblings.length <= 1) {
-                list.innerHTML = `<p class="text-xs text-slate-500 text-center py-4">Belum ada saudara kandung untuk diurutkan.</p>`;
+                listEl.innerHTML = `<p class="text-xs text-slate-500 text-center py-4">Belum ada saudara kandung lain untuk diurutkan.</p>`;
             } else {
                 siblings.forEach((sib, idx) => {
                     const row = document.createElement("div");
                     row.className = "flex items-center justify-between bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 text-xs";
                     row.innerHTML = `
-                        <span class="font-bold text-slate-800">${idx + 1}. ${escapeHtml(sib.name)}</span>
+                        <span class="font-semibold text-slate-800">${idx + 1}. ${escapeHtml(sib.name)}</span>
                         <div class="flex items-center gap-1">
-                            <button type="button" class="move-up px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 font-bold" ${idx === 0 ? "disabled opacity-30" : ""}>↑</button>
-                            <button type="button" class="move-down px-2 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 font-bold" ${idx === siblings.length - 1 ? "disabled opacity-30" : ""}>↓</button>
+                            <button type="button" class="move-up px-2 py-1 rounded bg-white border border-slate-200 hover:bg-slate-100 font-bold" ${idx === 0 ? "disabled opacity-40" : ""}>↑</button>
+                            <button type="button" class="move-down px-2 py-1 rounded bg-white border border-slate-200 hover:bg-slate-100 font-bold" ${idx === siblings.length - 1 ? "disabled opacity-40" : ""}>↓</button>
                         </div>
                     `;
                     row.querySelector(".move-up").addEventListener("click", async () => {
                         if (idx > 0) {
-                            const temp = siblings[idx - 1];
-                            siblings[idx - 1] = siblings[idx];
-                            siblings[idx] = temp;
-                            const newOrders = siblings.map((s, i) => ({ id: s.id, order: i + 1 }));
+                            const newOrders = siblings.map((s, i) => {
+                                if (i === idx - 1) return { id: s.id, order: idx + 1 };
+                                if (i === idx) return { id: s.id, order: idx };
+                                return { id: s.id, order: i + 1 };
+                            });
                             if (isSuperadmin()) {
-                                newOrders.forEach(o => {
-                                    const orig = getPerson(o.id, baseTree);
-                                    if (orig) orig.order = o.order;
-                                });
+                                siblings.forEach((s, i) => { s.order = i + 1; });
+                                const temp = siblings[idx - 1].order;
+                                siblings[idx - 1].order = siblings[idx].order;
+                                siblings[idx].order = temp;
                                 saveState(true);
                                 renderTree();
+                                openReorderModal();
                             } else {
-                                await queuePendingChange(
-                                    "reorder_siblings",
-                                    `Ubah urutan saudara kandung ${focused.name}`,
-                                    { orders: newOrders }
-                                );
+                                closeModal("modal-reorder");
+                                await queuePendingChange("reorder_siblings", `Ubah urutan saudara (${sib.name} naik)`, { orders: newOrders });
                             }
-                            openReorderSiblingsModal();
                         }
                     });
                     row.querySelector(".move-down").addEventListener("click", async () => {
                         if (idx < siblings.length - 1) {
-                            const temp = siblings[idx + 1];
-                            siblings[idx + 1] = siblings[idx];
-                            siblings[idx] = temp;
-                            const newOrders = siblings.map((s, i) => ({ id: s.id, order: i + 1 }));
+                            const newOrders = siblings.map((s, i) => {
+                                if (i === idx) return { id: s.id, order: idx + 2 };
+                                if (i === idx + 1) return { id: s.id, order: idx + 1 };
+                                return { id: s.id, order: i + 1 };
+                            });
                             if (isSuperadmin()) {
-                                newOrders.forEach(o => {
-                                    const orig = getPerson(o.id, baseTree);
-                                    if (orig) orig.order = o.order;
-                                });
+                                siblings.forEach((s, i) => { s.order = i + 1; });
+                                const temp = siblings[idx + 1].order;
+                                siblings[idx + 1].order = siblings[idx].order;
+                                siblings[idx].order = temp;
                                 saveState(true);
                                 renderTree();
+                                openReorderModal();
                             } else {
-                                await queuePendingChange(
-                                    "reorder_siblings",
-                                    `Ubah urutan saudara kandung ${focused.name}`,
-                                    { orders: newOrders }
-                                );
+                                closeModal("modal-reorder");
+                                await queuePendingChange("reorder_siblings", `Ubah urutan saudara (${sib.name} turun)`, { orders: newOrders });
                             }
-                            openReorderSiblingsModal();
                         }
                     });
-                    list.appendChild(row);
+                    listEl.appendChild(row);
                 });
             }
 
@@ -4571,40 +4552,77 @@
         }
 
         // ==========================================
-        // 7. GOOGLE SHEETS & GOOGLE DRIVE AUTO-SYNC
+        // 7. GOOGLE SHEETS & GOOGLE DRIVE SYNC + AUTH MANAGER
         // ==========================================
         function getGasUrl() {
-            const urlParam = new URLSearchParams(window.location.search).get("gas");
-            if (urlParam && urlParam.startsWith("https://")) {
-                localStorage.setItem(GAS_URL_KEY, urlParam);
-                return urlParam;
+            const urlParams = new URLSearchParams(window.location.search);
+            const urlFromQuery = (urlParams.get("gas") || urlParams.get("db") || "").trim();
+            if (urlFromQuery && urlFromQuery.startsWith("https://script.google.com/")) {
+                try { localStorage.setItem(GAS_URL_KEY, urlFromQuery); } catch (e) {}
+                return urlFromQuery;
             }
-            const saved = localStorage.getItem(GAS_URL_KEY);
-            if (saved && saved.startsWith("https://")) {
-                return saved;
-            }
-            if (typeof DEFAULT_GAS_URL === "string" && DEFAULT_GAS_URL.startsWith("https://")) {
-                return DEFAULT_GAS_URL;
-            }
-            return "";
+            let saved = "";
+            try { saved = (localStorage.getItem(GAS_URL_KEY) || "").trim(); } catch (e) {}
+            if (saved) return saved;
+            return (typeof DEFAULT_GAS_URL === "string" ? DEFAULT_GAS_URL.trim() : "");
         }
 
-        function setGasUrl(url) {
-            if (!url) {
-                localStorage.removeItem(GAS_URL_KEY);
-            } else {
-                localStorage.setItem(GAS_URL_KEY, url.trim());
-            }
-            updateSyncIndicator();
+        function buildShareableFamilyLink() {
+            const baseUrl = window.location.href.split("?")[0].split("#")[0];
+            const gasUrl = getGasUrl();
+            if (!gasUrl) return baseUrl;
+            return `${baseUrl}?gas=${encodeURIComponent(gasUrl)}`;
         }
 
-        function updateSyncIndicator() {
+        function copyFamilyShareLink() {
+            const link = buildShareableFamilyLink();
+            if (!getGasUrl()) {
+                showToast("Hubungkan URL Google Apps Script terlebih dahulu sebelum menyalin link.");
+                return;
+            }
+            navigator.clipboard.writeText(link)
+                .then(() => showToast("Link otomatis keluarga disalin! Bagikan ke grup keluarga."))
+                .catch(() => showToast("Gagal menyalin link otomatis."));
+        }
+
+        function updateSyncIndicator(status) {
             const dot = document.getElementById("sync-dot");
-            const url = getGasUrl();
-            if (url) {
-                dot.className = "w-2 h-2 rounded-full bg-emerald-500 animate-pulse";
-            } else {
+            const gasUrl = getGasUrl();
+            if (!dot) return;
+            if (!gasUrl) {
                 dot.className = "w-2 h-2 rounded-full bg-amber-500";
+                return;
+            }
+            if (status === "syncing") {
+                dot.className = "w-2 h-2 rounded-full bg-blue-500 animate-ping";
+            } else if (status === "ok") {
+                dot.className = "w-2 h-2 rounded-full bg-emerald-500";
+            } else {
+                dot.className = "w-2 h-2 rounded-full bg-red-500";
+            }
+        }
+
+        function updateSpreadsheetLinkUI(spreadsheetUrl, scriptVersion) {
+            if (spreadsheetUrl) {
+                localStorage.setItem(SHEET_URL_KEY, spreadsheetUrl);
+            }
+            const savedSheetUrl = spreadsheetUrl || localStorage.getItem(SHEET_URL_KEY) || "";
+            const box = document.getElementById("gas-active-sheet-box");
+            const link = document.getElementById("link-open-spreadsheet");
+            const verStatus = document.getElementById("gas-script-version-status");
+
+            if (savedSheetUrl) {
+                box.classList.remove("hidden");
+                link.href = savedSheetUrl;
+            }
+            if (scriptVersion) {
+                if (scriptVersion === EXPECTED_SCRIPT_VERSION) {
+                    verStatus.textContent = "Versi Apps Script terbaru (v4 WIB) aktif & siap.";
+                    verStatus.className = "text-[10px] text-emerald-700 truncate";
+                } else {
+                    verStatus.textContent = "Perlu deploy ulang Apps Script v4 WIB agar format tanggal WIB aktif.";
+                    verStatus.className = "text-[10px] text-amber-700 font-semibold truncate";
+                }
             }
         }
 
@@ -4619,865 +4637,176 @@
             try {
                 parsed = JSON.parse(text);
             } catch (e) {
-                throw new Error("Respons server Google bukan JSON valid. Pastikan kode Apps Script terbaru sudah di-Deploy (New Deployment) dengan akses 'Anyone'.");
+                throw new Error("Respons Google Apps Script bukan JSON valid. Pastikan deploy Web App dengan akses 'Anyone'.");
             }
             if (parsed && parsed.status === "error") {
-                throw new Error(parsed.message || "Terjadi kesalahan di Google Apps Script.");
+                throw new Error(parsed.message || "Terjadi kesalahan pada Google Apps Script.");
             }
-            return parsed;
-        }
-
-        function saveSpreadsheetUrl(sheetUrl) {
-            if (sheetUrl && typeof sheetUrl === "string" && sheetUrl.startsWith("http")) {
-                localStorage.setItem(SHEET_URL_KEY, sheetUrl);
-            }
-            updateSpreadsheetLinkUI();
-        }
-
-        function updateSpreadsheetLinkUI(scriptVersion = null) {
-            const box = document.getElementById("gas-active-sheet-box");
-            const link = document.getElementById("link-open-spreadsheet");
-            const verStatus = document.getElementById("gas-script-version-status");
-            const savedUrl = localStorage.getItem(SHEET_URL_KEY);
-
-            if (savedUrl) {
-                box.classList.remove("hidden");
-                link.href = savedUrl;
-            } else {
-                box.classList.add("hidden");
-            }
-
-            if (scriptVersion && scriptVersion !== EXPECTED_SCRIPT_VERSION) {
-                box.classList.remove("hidden");
-                verStatus.className = "text-[10px] text-amber-800 font-semibold";
-                verStatus.textContent = "⚠️ Script perlu diperbarui (New Deployment) agar format tanggal WIB & persetujuan aktif.";
-            } else if (savedUrl) {
-                verStatus.className = "text-[10px] text-emerald-700 truncate";
-                verStatus.textContent = "Terhubung aktif (Waktu WIB & Persetujuan Anggota)";
-            }
+            return parsed || { status: "ok" };
         }
 
         async function processPhotoUpload(file, personName) {
-            const compressedDataUrl = await compressImageFile(file, 600, 0.8);
-            if (!compressedDataUrl) return "";
-
-            const gasUrl = getGasUrl();
-            if (!gasUrl) return compressedDataUrl;
-
-            try {
-                showToast("Mengunggah foto ke Google Drive...");
-                const data = await postToGasWebApp(gasUrl, {
-                    action: "upload_photo",
-                    filename: `${personName.replace(/[^a-z0-9]/gi, "_")}_${Date.now()}.jpg`,
-                    base64: compressedDataUrl
-                });
-                if (data && data.status === "ok" && data.url) {
-                    return data.url;
-                }
-            } catch (err) {
-                console.warn("Google Drive photo upload fallback to compressed local data:", err);
-                showToast("Foto disimpan lokal (Periksa deploy Apps Script untuk unggah Drive).");
-            }
-            return compressedDataUrl;
-        }
-
-        async function syncTreeToGoogleSheets(silent = true) {
-            const gasUrl = getGasUrl();
-            if (!gasUrl) return false;
-
-            const tree = getActiveTree();
-            try {
-                const data = await postToGasWebApp(gasUrl, {
-                    action: "save_tree",
-                    treeName: tree.name,
-                    people: tree.people,
-                    superadminPin: appState.superadminPin || DEFAULT_SUPERADMIN_PIN,
-                    allTrees: appState.trees
-                });
-                if (data && data.spreadsheetUrl) {
-                    saveSpreadsheetUrl(data.spreadsheetUrl);
-                }
-                updateSpreadsheetLinkUI(data?.scriptVersion || null);
-                if (!silent) {
-                    showToast(`Tersimpan ke Google Sheets (${tree.name})!`);
-                }
-                return true;
-            } catch (err) {
-                console.error("Google Sheets sync error:", err);
-                if (!silent) {
-                    showToast(`Gagal kirim ke Sheets: ${err.message}`);
-                }
-                return false;
-            }
-        }
-
-        async function syncAuthSettingsToGoogleSheets(silent = false) {
+            const base64DataUrl = await compressImageFile(file, 600, 0.8);
             const gasUrl = getGasUrl();
             if (!gasUrl) {
-                if (!silent) showToast("Kode akses tersimpan lokal. Hubungkan Google Sheets untuk sinkronisasi cloud.");
-                return false;
+                return base64DataUrl;
             }
             try {
-                const data = await postToGasWebApp(gasUrl, {
-                    action: "save_auth_settings",
-                    superadminPin: appState.superadminPin || DEFAULT_SUPERADMIN_PIN,
-                    allTrees: appState.trees
+                showToast("Mengunggah foto ke Google Drive...");
+                const json = await postToGasWebApp(gasUrl, {
+                    action: "upload_photo",
+                    filename: `${personName.replace(/\s+/g, "_")}_${Date.now()}.jpg`,
+                    base64: base64DataUrl
                 });
-                if (data && data.spreadsheetUrl) saveSpreadsheetUrl(data.spreadsheetUrl);
-                if (!silent) showToast("PIN & Kode Akses anggota tersinkron ke Google Sheets!");
-                return true;
-            } catch (err) {
-                if (!silent) showToast(`Gagal menyimpan kode akses ke Sheets: ${err.message}`);
-                return false;
+                if (json.status === "ok" && json.url) {
+                    showToast("Foto berhasil tersimpan di Google Drive!");
+                    return json.url;
+                }
+                throw new Error("URL foto tidak dikembalikan oleh Apps Script.");
+            } catch (e) {
+                console.warn("Google Drive upload fallback to local base64:", e);
+                showToast("Gagal unggah ke Drive, foto disimpan di lokal sementara.");
+                return base64DataUrl;
             }
         }
 
-        async function pullTreesFromGoogleSheets(silent = false) {
+        let syncTimeout = null;
+        function syncTreeToGoogleSheets() {
+            const gasUrl = getGasUrl();
+            if (!gasUrl) return;
+            clearTimeout(syncTimeout);
+            syncTimeout = setTimeout(async () => {
+                try {
+                    updateSyncIndicator("syncing");
+                    const tree = getActiveTree();
+                    const resJson = await postToGasWebApp(gasUrl, {
+                        action: "save_tree",
+                        treeName: tree.name,
+                        people: tree.people,
+                        superadminPin: appState.superadminPin || DEFAULT_SUPERADMIN_PIN,
+                        allTrees: appState.trees
+                    });
+                    if (resJson && (resJson.spreadsheetUrl || resJson.scriptVersion)) {
+                        updateSpreadsheetLinkUI(resJson.spreadsheetUrl, resJson.scriptVersion);
+                    }
+                    updateSyncIndicator("ok");
+                } catch (e) {
+                    console.error("Sheets sync error:", e);
+                    updateSyncIndicator("error");
+                }
+            }, 600);
+        }
+
+        async function pullFromGoogleSheets(silent = false) {
             const gasUrl = getGasUrl();
             if (!gasUrl) {
                 if (!silent) showToast("Masukkan URL Web App Google Apps Script terlebih dahulu.");
-                return;
+                return false;
             }
             try {
-                if (!silent) showToast("Memuat data dari Google Sheets...");
-                const res = await fetch(`${gasUrl}?t=${Date.now()}`);
-                const data = await res.json();
-                if (data && data.spreadsheetUrl) {
-                    saveSpreadsheetUrl(data.spreadsheetUrl);
+                updateSyncIndicator("syncing");
+                const sep = gasUrl.includes("?") ? "&" : "?";
+                const res = await fetch(`${gasUrl}${sep}t=${Date.now()}`);
+                const text = await res.text();
+                let json = null;
+                try {
+                    json = JSON.parse(text);
+                } catch (parseErr) {
+                    throw new Error("Respons Google Sheets tidak valid.");
                 }
-                updateSpreadsheetLinkUI(data?.scriptVersion || null);
-                if (data && data.superadminPin) {
-                    appState.superadminPin = String(data.superadminPin).trim();
+                if (json && json.status === "error") {
+                    throw new Error(json.message || "Gagal membaca Google Sheets.");
                 }
-                if (data && Array.isArray(data.pendingRequests)) {
-                    appState.pendingRequests = data.pendingRequests;
+                if (json && (json.spreadsheetUrl || json.scriptVersion)) {
+                    updateSpreadsheetLinkUI(json.spreadsheetUrl, json.scriptVersion);
                 }
-                if (data && data.status === "ok" && Array.isArray(data.trees)) {
-                    if (data.trees.length > 0) {
-                        const prevActiveName = getActiveTree()?.name;
-                        const prevFocusedId = getActiveTree()?.focusedId;
-                        appState.trees = data.trees.map(incomingTree => ({
-                            ...incomingTree,
-                            people: (incomingTree.people || []).map(p => ({
-                                ...p,
-                                birth: normalizeDateStringWIB(p.birth),
-                                death: normalizeDateStringWIB(p.death)
-                            }))
-                        }));
-                        const matchedTree = appState.trees.find(t => t.name === prevActiveName) || appState.trees[0];
-                        appState.activeTreeId = matchedTree.id;
-                        if (prevFocusedId && matchedTree.people.some(p => p.id === prevFocusedId)) {
-                            matchedTree.focusedId = prevFocusedId;
-                        }
-                        if (isMemberAuthenticated() && authSession.personId) {
-                            const ownerTree = appState.trees.find(t => t.people.some(p => p.id === authSession.personId));
-                            if (ownerTree) {
-                                authSession.treeId = ownerTree.id;
-                                saveAuthSession();
-                            }
-                        }
-                        saveState(false);
-                        renderTree();
-                        centerOnFocusedNode(true);
-                        if (!silent) showToast("Data silsilah berhasil dimuat dari Google Sheets!");
-                    } else if (!silent) {
-                        saveState(false);
-                        renderTree();
-                        showToast("Spreadsheet terhubung, namun tab silsilah masih kosong.");
+                if (json && json.superadminPin) {
+                    appState.superadminPin = String(json.superadminPin).trim();
+                }
+                if (json && Array.isArray(json.pendingRequests)) {
+                    appState.pendingRequests = json.pendingRequests;
+                }
+                if (json && Array.isArray(json.trees) && json.trees.length > 0) {
+                    const prevActiveName = getActiveTree()?.name;
+                    const prevFocusedId = getActiveTree()?.focusedId;
+                    appState.trees = json.trees.map(t => ({
+                        ...t,
+                        people: (t.people || []).map(p => ({
+                            ...p,
+                            birth: normalizeDateStringWIB(p.birth),
+                            death: normalizeDateStringWIB(p.death),
+                            accessCode: p.accessCode ? String(p.accessCode).trim() : ""
+                        }))
+                    }));
+                    const matchedTree = appState.trees.find(t => t.name === prevActiveName) || appState.trees[0];
+                    appState.activeTreeId = matchedTree.id;
+                    if (prevFocusedId && matchedTree.people.some(p => p.id === prevFocusedId)) {
+                        matchedTree.focusedId = prevFocusedId;
                     }
-                } else {
-                    throw new Error(data?.message || "Format data tidak sesuai.");
+                    saveState(false);
+                    renderTree();
+                    centerOnFocusedNode(false);
+                    updateSyncIndicator("ok");
+                    if (!silent) showToast("Data berhasil dimuat dari Google Sheets!");
+                    return true;
                 }
-            } catch (err) {
-                console.error("Pull GAS error:", err);
-                if (!silent) showToast(`Gagal memuat dari Sheets: ${err.message}`);
+                updateSyncIndicator("ok");
+                return false;
+            } catch (e) {
+                console.error("Pull from Sheets error:", e);
+                updateSyncIndicator("error");
+                if (!silent) showToast("Gagal memuat data: " + (e.message || "Periksa URL & izin Web App."));
+                return false;
             }
         }
 
         // ==========================================
-        // 8. EXPORT PNG, CSV, JSON & TREE MANAGEMENT
-        // ==========================================
-        async function fetchImageDataUrlForExport(url, person) {
-            if (!url) return getAvatarFallback(person);
-            if (url.startsWith("data:")) return url;
-
-            let targetUrl = resolvePhotoUrl(url, person, "w400");
-            const gasUrl = getGasUrl();
-
-            if (url.includes("drive.google.com") && gasUrl) {
-                const idMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/) || url.match(/\/d\/([a-zA-Z0-9_-]+)/);
-                if (idMatch && idMatch[1]) {
-                    try {
-                        const res = await postToGasWebApp(gasUrl, {
-                            action: "get_photo_base64",
-                            fileId: idMatch[1]
-                        });
-                        if (res && res.status === "ok" && res.dataUrl) {
-                            return res.dataUrl;
-                        }
-                    } catch (e) {}
-                }
-            }
-
-            try {
-                const resp = await fetch(targetUrl, { mode: "cors", credentials: "omit" });
-                if (resp.ok) {
-                    const blob = await resp.blob();
-                    const dataUrl = await new Promise((resolve) => {
-                        const reader = new FileReader();
-                        reader.onload = () => resolve(reader.result);
-                        reader.onerror = () => resolve(null);
-                        reader.readAsDataURL(blob);
-                    });
-                    if (dataUrl) return dataUrl;
-                }
-            } catch (e) {}
-
-            return getAvatarFallback(person);
-        }
-
-        function loadHtmlImage(src) {
-            return new Promise((resolve) => {
-                const img = new Image();
-                img.onload = () => resolve(img);
-                img.onerror = () => resolve(null);
-                img.src = src;
-            });
-        }
-
-        function traceRoundedRect(ctx, x, y, w, h, r) {
-            const radius = Math.min(r, w / 2, h / 2);
-            ctx.beginPath();
-            ctx.moveTo(x + radius, y);
-            ctx.arcTo(x + w, y, x + w, y + h, radius);
-            ctx.arcTo(x + w, y + h, x, y + h, radius);
-            ctx.arcTo(x, y + h, x, y, radius);
-            ctx.arcTo(x, y, x + w, y, radius);
-            ctx.closePath();
-        }
-
-        function truncateCanvasText(ctx, text, maxWidth) {
-            const str = String(text || "");
-            if (ctx.measureText(str).width <= maxWidth) return str;
-            let trimmed = str;
-            while (trimmed.length > 0 && ctx.measureText(trimmed + "…").width > maxWidth) {
-                trimmed = trimmed.slice(0, -1);
-            }
-            return trimmed + "…";
-        }
-
-        async function exportChartAsPng() {
-            const baseTree = getActiveTree();
-            const { tree } = getTreeWithPendingPreview(baseTree);
-            const cards = Array.from(document.querySelectorAll("#tree-nodes-container > div"));
-            const lines = Array.from(document.querySelectorAll("#tree-lines-svg line"));
-            const circles = Array.from(document.querySelectorAll("#tree-lines-svg circle"));
-            const loveIcons = Array.from(document.querySelectorAll("#tree-lines-svg g[data-love-icon]"));
-
-            if (cards.length === 0) {
-                showToast("Bagan masih kosong, belum ada yang bisa diekspor.");
-                return;
-            }
-
-            showToast("Menyiapkan gambar HD (PNG) beserta foto & keterangan...");
-
-            try {
-                const nodeItems = cards.map(card => {
-                    const match = card.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
-                    const x = match ? parseFloat(match[1]) : 0;
-                    const y = match ? parseFloat(match[2]) : 0;
-                    const pid = card.dataset.personId;
-                    const person = getPerson(pid, tree) || { id: pid, name: "Anggota", gender: "M" };
-                    const isFocused = card.className.includes("border-emerald-600");
-                    const isBloodline = card.className.includes("border-red-800");
-                    const isHalfSibling = card.className.includes("border-amber-600");
-                    const isCollateral = card.className.includes("border-purple-700");
-                    const isDirectSpouse = card.className.includes("border-pink-600");
-                    return {
-                        x,
-                        y,
-                        person,
-                        isFocused,
-                        isBloodline,
-                        isHalfSibling,
-                        isCollateral,
-                        isDirectSpouse,
-                        kinshipLabel: card.dataset.kinshipLabel || "",
-                        ageText: card.dataset.ageText || "",
-                        locationText: card.dataset.locationText || "",
-                        isDeceased: card.dataset.isDeceased === "1"
-                    };
-                });
-
-                const avatarImages = await Promise.all(
-                    nodeItems.map(async (item) => {
-                        const dataUrl = await fetchImageDataUrlForExport(item.person.photo, item.person);
-                        const img = await loadHtmlImage(dataUrl);
-                        if (img) return img;
-                        return await loadHtmlImage(getAvatarFallback(item.person));
-                    })
-                );
-
-                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-                nodeItems.forEach(item => {
-                    minX = Math.min(minX, item.x);
-                    minY = Math.min(minY, item.y);
-                    maxX = Math.max(maxX, item.x + CARD_W);
-                    maxY = Math.max(maxY, item.y + CARD_H);
-                });
-
-                const focusedPerson = getPerson(tree.focusedId, tree);
-                const stats = focusedPerson ? computeKinshipStats(focusedPerson.id) : { anak: 0, cucu: 0, cicit: 0, pamanBibi: 0, saudara: 0, keponakan: 0, sepupu: 0, anakSepupu: 0 };
-
-                const padX = 48;
-                const headerH = 128;
-                const footerH = 44;
-                const rawChartW = Math.max(760, maxX - minX);
-                const canvasW = Math.round(rawChartW + padX * 2);
-                const canvasH = Math.round((maxY - minY) + headerH + footerH + 36);
-                const offsetX = padX + (rawChartW - (maxX - minX)) / 2 - minX;
-                const offsetY = headerH + 14 - minY;
-
-                const dpr = 2;
-                const canvas = document.createElement("canvas");
-                canvas.width = canvasW * dpr;
-                canvas.height = canvasH * dpr;
-                const ctx = canvas.getContext("2d");
-                ctx.scale(dpr, dpr);
-
-                // 1. Latar Belakang & Pola Titik Halus
-                ctx.fillStyle = "#f8fafc";
-                ctx.fillRect(0, 0, canvasW, canvasH);
-                ctx.fillStyle = "#cbd5e1";
-                for (let gx = 16; gx < canvasW; gx += 20) {
-                    for (let gy = 16; gy < canvasH; gy += 20) {
-                        ctx.beginPath();
-                        ctx.arc(gx, gy, 0.9, 0, Math.PI * 2);
-                        ctx.fill();
-                    }
-                }
-
-                // 2. Header Judul Bagan + Fokus + Statistik + Legenda Warna (Tanpa Waktu Pengunduhan)
-                ctx.fillStyle = "#ffffff";
-                ctx.fillRect(0, 0, canvasW, headerH);
-                ctx.strokeStyle = "#e2e8f0";
-                ctx.lineWidth = 1.5;
-                ctx.beginPath();
-                ctx.moveTo(0, headerH);
-                ctx.lineTo(canvasW, headerH);
-                ctx.stroke();
-
-                ctx.fillStyle = "#0f172a";
-                ctx.font = "800 18px Inter, system-ui, sans-serif";
-                ctx.textBaseline = "top";
-                ctx.fillText(`Silsilah Keluarga: ${tree.name}`, 24, 14);
-
-                const focusSummary = focusedPerson
-                    ? `Titik Fokus: ${focusedPerson.name}  •  Total Anggota: ${tree.people.length} orang`
-                    : `Total Anggota: ${tree.people.length} orang`;
-                ctx.fillStyle = "#475569";
-                ctx.font = "600 11.5px Inter, system-ui, sans-serif";
-                ctx.fillText(focusSummary, 24, 40);
-
-                // Baris Legenda Warna Kekerabatan di Header PNG
-                const legendItems = [
-                    { label: "Fokus", fill: "#d1fae5", stroke: "#059669" },
-                    { label: "Sedarah & Saudara Kandung", fill: "#991b1b", stroke: "#991b1b" },
-                    { label: "Saudara Tiri", fill: "#d97706", stroke: "#d97706" },
-                    { label: "Paman/Bibi, Keponakan & Sepupu", fill: "#7e22ce", stroke: "#7e22ce" },
-                    { label: "Pasangan", fill: "#db2777", stroke: "#db2777" },
-                    { label: "Menantu / Ipar (Non-Sedarah)", fill: "#0369a1", stroke: "#0369a1" }
-                ];
-                let lxCursor = 24;
-                const lyCursor = 66;
-                legendItems.forEach(item => {
-                    ctx.fillStyle = item.fill;
-                    traceRoundedRect(ctx, lxCursor, lyCursor, 11, 11, 2.5);
-                    ctx.fill();
-                    ctx.strokeStyle = item.stroke;
-                    ctx.lineWidth = 1.2;
-                    ctx.stroke();
-
-                    lxCursor += 16;
-                    ctx.fillStyle = "#334155";
-                    ctx.font = "600 10.5px Inter, system-ui, sans-serif";
-                    ctx.textBaseline = "middle";
-                    ctx.fillText(item.label, lxCursor, lyCursor + 5.8);
-                    lxCursor += ctx.measureText(item.label).width + 16;
-                });
-
-                // Baris Statistik Kekerabatan termasuk Anak Sepupu tepat di bawah keterangan warna sesuai warna masing-masing
-                const statItems = [
-                    { label: "Anak", value: stats.anak, color: "#991b1b" },
-                    { label: "Cucu", value: stats.cucu, color: "#991b1b" },
-                    { label: "Cicit", value: stats.cicit, color: "#991b1b" },
-                    { label: "Paman/Bibi", value: stats.pamanBibi, color: "#7e22ce" },
-                    { label: "Saudara", value: stats.saudara, color: "#d97706" },
-                    { label: "Keponakan", value: stats.keponakan, color: "#7e22ce" },
-                    { label: "Sepupu", value: stats.sepupu, color: "#7e22ce" },
-                    { label: "Anak Sepupu", value: stats.anakSepupu, color: "#7e22ce" }
-                ];
-                let sx = 24;
-                const sy = 92;
-                ctx.textBaseline = "top";
-                ctx.fillStyle = "#334155";
-                ctx.font = "700 10.5px Inter, system-ui, sans-serif";
-                const prefixStat = "Statistik Fokus → ";
-                ctx.fillText(prefixStat, sx, sy);
-                sx += ctx.measureText(prefixStat).width;
-
-                statItems.forEach((st, idx) => {
-                    ctx.fillStyle = st.color;
-                    ctx.font = "700 10.5px Inter, system-ui, sans-serif";
-                    const itemText = `${st.label}: ${st.value}`;
-                    ctx.fillText(itemText, sx, sy);
-                    sx += ctx.measureText(itemText).width;
-
-                    if (idx < statItems.length - 1) {
-                        ctx.fillStyle = "#94a3b8";
-                        ctx.font = "500 10.5px Inter, system-ui, sans-serif";
-                        const sepText = "  |  ";
-                        ctx.fillText(sepText, sx, sy);
-                        sx += ctx.measureText(sepText).width;
-                    }
-                });
-
-                // 3. Gambar Garis Relasi Keluarga
-                lines.forEach(l => {
-                    const x1 = parseFloat(l.getAttribute("x1")) + offsetX;
-                    const y1 = parseFloat(l.getAttribute("y1")) + offsetY;
-                    const x2 = parseFloat(l.getAttribute("x2")) + offsetX;
-                    const y2 = parseFloat(l.getAttribute("y2")) + offsetY;
-                    const stroke = l.getAttribute("stroke") || "#94a3b8";
-                    const strokeW = parseFloat(l.getAttribute("stroke-width") || "2");
-                    const dash = l.getAttribute("stroke-dasharray");
-
-                    ctx.save();
-                    ctx.strokeStyle = stroke;
-                    ctx.lineWidth = strokeW;
-                    ctx.lineCap = "round";
-                    if (dash) ctx.setLineDash([5, 5]);
-                    ctx.beginPath();
-                    ctx.moveTo(x1, y1);
-                    ctx.lineTo(x2, y2);
-                    ctx.stroke();
-                    ctx.restore();
-                });
-
-                // 3b. Gambar Titik Simpul Percabangan (Hub Dots)
-                circles.forEach(c => {
-                    if (c.closest("g[data-love-icon]")) return;
-                    const cx = parseFloat(c.getAttribute("cx")) + offsetX;
-                    const cy = parseFloat(c.getAttribute("cy")) + offsetY;
-                    const r = parseFloat(c.getAttribute("r") || "2.8");
-                    const fill = c.getAttribute("fill") || "#94a3b8";
-                    ctx.save();
-                    ctx.fillStyle = fill;
-                    ctx.beginPath();
-                    ctx.arc(cx, cy, r, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.restore();
-                });
-
-                // 3c. Gambar Ikon Cinta di Tengah Garis Pasangan Suami-Istri
-                loveIcons.forEach(g => {
-                    const lx = parseFloat(g.getAttribute("data-love-x")) + offsetX;
-                    const ly = parseFloat(g.getAttribute("data-love-y")) + offsetY;
-                    const isDivorced = g.getAttribute("data-love-icon") === "divorced";
-                    const circleEl = g.querySelector("circle");
-                    const ringStroke = circleEl ? (circleEl.getAttribute("stroke") || "#db2777") : "#db2777";
-
-                    ctx.save();
-                    ctx.translate(lx, ly);
-
-                    ctx.fillStyle = "#ffffff";
-                    ctx.strokeStyle = ringStroke;
-                    ctx.lineWidth = 1.6;
-                    ctx.beginPath();
-                    ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.stroke();
-
-                    ctx.fillStyle = isDivorced ? "#94a3b8" : "#e11d48";
-                    ctx.beginPath();
-                    ctx.moveTo(0, 4.6);
-                    ctx.bezierCurveTo(-0.3, 4.3, -5.2, 0.9, -5.2, -2.1);
-                    ctx.bezierCurveTo(-5.2, -3.8, -3.9, -5.0, -2.3, -5.0);
-                    ctx.bezierCurveTo(-1.3, -5.0, -0.4, -4.5, 0, -3.7);
-                    ctx.bezierCurveTo(0.4, -4.5, 1.3, -5.0, 2.3, -5.0);
-                    ctx.bezierCurveTo(3.9, -5.0, 5.2, -3.8, 5.2, -2.1);
-                    ctx.bezierCurveTo(5.2, 0.9, 0.3, 4.3, 0, 4.6);
-                    ctx.closePath();
-                    ctx.fill();
-
-                    if (isDivorced) {
-                        ctx.strokeStyle = "#475569";
-                        ctx.lineWidth = 1.5;
-                        ctx.beginPath();
-                        ctx.moveTo(-4.5, 4.5);
-                        ctx.lineTo(4.5, -4.5);
-                        ctx.stroke();
-                    }
-
-                    ctx.restore();
-                });
-
-                // 4. Gambar Kartu Anggota Keluarga Beserta Foto & Keterangan Lengkap
-                nodeItems.forEach((item, idx) => {
-                    const cx = item.x + offsetX;
-                    const cy = item.y + offsetY;
-                    const img = avatarImages[idx];
-
-                    let cardFill = "#f0f9ff";
-                    let cardStroke = "#0369a1";
-                    let badgeFill = "#0369a1";
-                    if (item.isFocused) {
-                        cardFill = "#d1fae5";
-                        cardStroke = "#059669";
-                        badgeFill = "#059669";
-                    } else if (item.isBloodline) {
-                        cardFill = "#fef2f2";
-                        cardStroke = "#991b1b";
-                        badgeFill = "#991b1b";
-                    } else if (item.isHalfSibling) {
-                        cardFill = "#fffbeb";
-                        cardStroke = "#d97706";
-                        badgeFill = "#d97706";
-                    } else if (item.isCollateral) {
-                        cardFill = "#faf5ff";
-                        cardStroke = "#7e22ce";
-                        badgeFill = "#7e22ce";
-                    } else if (item.isDirectSpouse) {
-                        cardFill = "#fdf2f8";
-                        cardStroke = "#db2777";
-                        badgeFill = "#db2777";
-                    }
-
-                    // Bayangan kartu
-                    ctx.save();
-                    ctx.shadowColor = "rgba(15, 23, 42, 0.08)";
-                    ctx.shadowBlur = 8;
-                    ctx.shadowOffsetY = 2;
-                    ctx.fillStyle = cardFill;
-                    traceRoundedRect(ctx, cx, cy, CARD_W, CARD_H, 12);
-                    ctx.fill();
-                    ctx.restore();
-
-                    // Bingkai kartu
-                    ctx.strokeStyle = cardStroke;
-                    ctx.lineWidth = item.isFocused ? 2.5 : 1.8;
-                    traceRoundedRect(ctx, cx, cy, CARD_W, CARD_H, 12);
-                    ctx.stroke();
-
-                    // Foto Profil Bulat
-                    const avatarSize = 40;
-                    const ax = cx + 10;
-                    const ay = cy + (CARD_H - avatarSize) / 2;
-                    ctx.save();
-                    ctx.beginPath();
-                    ctx.arc(ax + avatarSize / 2, ay + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2);
-                    ctx.closePath();
-                    ctx.clip();
-                    ctx.fillStyle = "#ffffff";
-                    ctx.fillRect(ax, ay, avatarSize, avatarSize);
-                    if (img) {
-                        const iw = img.naturalWidth || img.width || avatarSize;
-                        const ih = img.naturalHeight || img.height || avatarSize;
-                        const scale = Math.max(avatarSize / iw, avatarSize / ih);
-                        const dw = iw * scale;
-                        const dh = ih * scale;
-                        ctx.drawImage(img, ax + (avatarSize - dw) / 2, ay + (avatarSize - dh) / 2, dw, dh);
-                    }
-                    ctx.restore();
-
-                    // Border foto bulat
-                    ctx.strokeStyle = cardStroke;
-                    ctx.lineWidth = 1.8;
-                    ctx.beginPath();
-                    ctx.arc(ax + avatarSize / 2, ay + avatarSize / 2, avatarSize / 2, 0, Math.PI * 2);
-                    ctx.stroke();
-
-                    // Teks di Sisi Kanan Foto
-                    const tx = ax + avatarSize + 9;
-                    const maxTextW = CARD_W - (avatarSize + 27);
-                    let curY = cy + 11;
-
-                    // Badge Relasi & ALM
-                    if (item.kinshipLabel || item.isDeceased) {
-                        let badgeCursorX = tx;
-                        if (item.kinshipLabel) {
-                            ctx.font = "700 8px Inter, system-ui, sans-serif";
-                            const badgeText = item.kinshipLabel.toUpperCase();
-                            const bw = Math.min(maxTextW - (item.isDeceased ? 30 : 0), ctx.measureText(badgeText).width + 8);
-                            ctx.fillStyle = badgeFill;
-                            traceRoundedRect(ctx, badgeCursorX, curY, bw, 13, 3.5);
-                            ctx.fill();
-                            ctx.fillStyle = "#ffffff";
-                            ctx.textBaseline = "middle";
-                            ctx.fillText(truncateCanvasText(ctx, badgeText, bw - 6), badgeCursorX + 4, curY + 6.8);
-                            badgeCursorX += bw + 4;
-                        }
-                        if (item.isDeceased) {
-                            ctx.font = "800 7.5px Inter, system-ui, sans-serif";
-                            const almW = 24;
-                            ctx.fillStyle = "#334155";
-                            traceRoundedRect(ctx, badgeCursorX, curY, almW, 13, 3.5);
-                            ctx.fill();
-                            ctx.fillStyle = "#ffffff";
-                            ctx.textBaseline = "middle";
-                            ctx.fillText("ALM", badgeCursorX + 3.5, curY + 6.8);
-                        }
-                        curY += 16;
-                    } else {
-                        curY += 4;
-                    }
-
-                    // Nama Lengkap
-                    ctx.fillStyle = "#0f172a";
-                    ctx.font = "700 11px Inter, system-ui, sans-serif";
-                    ctx.textBaseline = "top";
-                    ctx.fillText(truncateCanvasText(ctx, item.person.name, maxTextW), tx, curY);
-                    curY += 15;
-
-                    // Tahun / Usia / Gender
-                    if (viewState.showDetails && item.ageText) {
-                        ctx.fillStyle = item.isDeceased ? "#334155" : "#475569";
-                        ctx.font = item.isDeceased ? "600 9.5px Inter, system-ui, sans-serif" : "500 9.5px Inter, system-ui, sans-serif";
-                        ctx.fillText(truncateCanvasText(ctx, item.ageText, maxTextW), tx, curY);
-                        curY += 13;
-                    }
-
-                    // Domisili di dalam kotak
-                    if (item.locationText) {
-                        ctx.fillStyle = "#475569";
-                        ctx.font = "500 8.8px Inter, system-ui, sans-serif";
-                        ctx.fillText(truncateCanvasText(ctx, `📍 ${item.locationText}`, maxTextW), tx, curY);
-                    }
-                });
-
-                // 5. Footer Credit (Tanpa Waktu Pengunduhan)
-                ctx.fillStyle = "#64748b";
-                ctx.font = "600 10.5px Inter, system-ui, sans-serif";
-                ctx.textBaseline = "bottom";
-                ctx.fillText("Dibuat dengan Silsilah Keluarga Online - By BankSAM Digital", 24, canvasH - 14);
-
-                const pngUrl = canvas.toDataURL("image/png");
-                const a = document.createElement("a");
-                a.href = pngUrl;
-                a.download = `silsilah-${tree.name.replace(/\s+/g, "-").toLowerCase()}.png`;
-                document.body.appendChild(a);
-                a.click();
-                document.body.removeChild(a);
-                showToast("Gambar bagan HD (PNG) berhasil diunduh!");
-            } catch (err) {
-                console.error("Export PNG error:", err);
-                showToast("Gagal mengekspor gambar PNG.");
-            }
-        }
-
-        function exportTreeAsCsv() {
-            const tree = getActiveTree();
-            const headers = ["ID", "Nama", "Gender", "Lahir", "Wafat", "Status", "Ayah_ID", "Ibu_ID", "Pasangan_ID", "Domisili", "Catatan"];
-            const rows = [headers.join(",")];
-            tree.people.forEach(p => {
-                const spouseIds = (p.spouses || []).map(s => s.id).join(";");
-                const vals = [
-                    p.id, p.name, p.gender, p.birth, p.death, p.status,
-                    p.fatherId || "", p.motherId || "", spouseIds, p.location || "", p.notes || ""
-                ].map(v => `"${String(v || "").replace(/"/g, '""')}"`);
-                rows.push(vals.join(","));
-            });
-            downloadTextFile(rows.join("\n"), `silsilah-${tree.name.replace(/\s+/g, "-").toLowerCase()}.csv`, "text/csv;charset=utf-8;");
-            showToast("File CSV berhasil diunduh!");
-        }
-
-        function exportAllAsJson() {
-            downloadTextFile(JSON.stringify(appState, null, 2), `backup-silsilah-${Date.now()}.json`, "application/json");
-            showToast("Cadangan JSON berhasil diunduh!");
-        }
-
-        function downloadTextFile(content, filename, mimeType) {
-            const blob = new Blob([content], { type: mimeType });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = filename;
-            a.click();
-            URL.revokeObjectURL(url);
-        }
-
-        let currentTreeManageMode = "create";
-
-        function openTreeManageModal(mode) {
-            if (!isSuperadmin()) {
-                showToast("Hanya Superadmin yang dapat mengelola daftar silsilah.");
-                return;
-            }
-            currentTreeManageMode = mode;
-            const tree = getActiveTree();
-            const titleEl = document.getElementById("tree-manage-title");
-            const inputBox = document.getElementById("tree-name-input-box");
-            const inputEl = document.getElementById("input-tree-name");
-            const warnEl = document.getElementById("tree-delete-warning");
-            const submitBtn = document.getElementById("btn-submit-tree-manage");
-
-            if (mode === "create") {
-                titleEl.textContent = "Tambah Data Keluarga Baru";
-                inputBox.classList.remove("hidden");
-                warnEl.classList.add("hidden");
-                inputEl.value = "";
-                inputEl.required = true;
-                submitBtn.textContent = "Buat Silsilah";
-                submitBtn.className = "px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm";
-            } else if (mode === "rename") {
-                titleEl.textContent = "Ubah Nama Data Keluarga";
-                inputBox.classList.remove("hidden");
-                warnEl.classList.add("hidden");
-                inputEl.value = tree.name;
-                inputEl.required = true;
-                submitBtn.textContent = "Simpan Nama";
-                submitBtn.className = "px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm";
-            } else if (mode === "delete") {
-                titleEl.textContent = "Hapus Data Keluarga";
-                inputBox.classList.add("hidden");
-                inputEl.required = false;
-                warnEl.classList.remove("hidden");
-                warnEl.innerHTML = appState.trees.length > 1
-                    ? `Anda akan menghapus data keluarga <strong>"${escapeHtml(tree.name)}"</strong> beserta seluruh anggotanya dari aplikasi dan tab Google Sheets.`
-                    : `Anda akan mengosongkan seluruh anggota pada <strong>"${escapeHtml(tree.name)}"</strong> dan meresetnya menjadi silsilah baru.`;
-                submitBtn.textContent = "Ya, Hapus";
-                submitBtn.className = "px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm";
-            }
-
-            openModal("modal-tree-manage");
-            if (mode !== "delete") {
-                setTimeout(() => inputEl.focus(), 50);
-            }
-        }
-
-        async function handleTreeManageSubmit(e) {
-            e.preventDefault();
-            if (!isSuperadmin()) return;
-            const tree = getActiveTree();
-            const inputName = document.getElementById("input-tree-name").value.trim();
-            const gasUrl = getGasUrl();
-
-            if (currentTreeManageMode === "create") {
-                if (!inputName) return;
-                const newTree = {
-                    id: "tree_" + Date.now(),
-                    name: inputName,
-                    focusedId: null,
-                    people: []
-                };
-                appState.trees.push(newTree);
-                appState.activeTreeId = newTree.id;
-                closeModal("modal-tree-manage");
-                saveState(true);
-                renderTree();
-                showToast(`Data keluarga "${inputName}" dibuat!`);
-            } else if (currentTreeManageMode === "rename") {
-                if (!inputName) return;
-                const oldName = tree.name;
-                if (oldName === inputName) {
-                    closeModal("modal-tree-manage");
-                    return;
-                }
-                tree.name = inputName;
-                closeModal("modal-tree-manage");
-                saveState(false);
-                renderTreeSelector();
-                if (gasUrl) {
-                    try {
-                        await postToGasWebApp(gasUrl, {
-                            action: "rename_tree",
-                            oldName,
-                            newName: inputName
-                        });
-                        showToast(`Nama diubah menjadi "${inputName}" di Google Sheets!`);
-                    } catch (err) {
-                        await syncTreeToGoogleSheets(false);
-                    }
-                } else {
-                    showToast(`Nama diubah menjadi "${inputName}"!`);
-                }
-            } else if (currentTreeManageMode === "delete") {
-                const deletedName = tree.name;
-                if (appState.trees.length > 1) {
-                    appState.trees = appState.trees.filter(t => t.id !== tree.id);
-                    appState.activeTreeId = appState.trees[0].id;
-                } else {
-                    tree.name = "Silsilah Utama";
-                    tree.focusedId = null;
-                    tree.people = [];
-                }
-                closeModal("modal-tree-manage");
-                saveState(false);
-                renderTree();
-                centerOnFocusedNode(true);
-                if (gasUrl) {
-                    try {
-                        await postToGasWebApp(gasUrl, {
-                            action: "delete_tree",
-                            treeName: deletedName
-                        });
-                        showToast(`Data keluarga "${deletedName}" dihapus dari Google Sheets!`);
-                    } catch (err) {
-                        showToast(`Dihapus lokal (${err.message})`);
-                    }
-                } else {
-                    showToast(`Data keluarga "${deletedName}" dihapus!`);
-                }
-            }
-        }
-
-        // ==========================================
-        // 8B. AUTHENTICATION, ACCESS CODES & REVIEW UI
+        // 7B. AUTHENTICATION, CODE GENERATOR & APPROVAL HANDLERS
         // ==========================================
         function openAuthModal() {
             const loginSec = document.getElementById("auth-login-section");
             const sessionSec = document.getElementById("auth-session-section");
-            const managerSec = document.getElementById("superadmin-code-manager");
+            const adminMgr = document.getElementById("superadmin-code-manager");
 
             document.getElementById("input-auth-code").value = "";
 
-            if (isSuperadmin()) {
+            if (isSuperadmin() || isMemberAuthenticated()) {
                 loginSec.classList.add("hidden");
                 sessionSec.classList.remove("hidden");
-                managerSec.classList.remove("hidden");
-                document.getElementById("session-role-badge").textContent = "👑 Superadmin";
-                document.getElementById("session-role-badge").className = "inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-600 text-white";
-                document.getElementById("session-user-name").textContent = "Administrator Utama";
-                document.getElementById("session-user-desc").textContent = "Akses penuh seluruh bagan, pengaturan Google Sheets & peninjauan pembaruan.";
-                document.getElementById("input-superadmin-pin").value = appState.superadminPin || DEFAULT_SUPERADMIN_PIN;
-                renderSuperadminMemberCodes();
-            } else if (isMemberAuthenticated()) {
-                loginSec.classList.add("hidden");
-                sessionSec.classList.remove("hidden");
-                managerSec.classList.add("hidden");
-                document.getElementById("session-role-badge").textContent = "🔑 Anggota Terverifikasi";
-                document.getElementById("session-role-badge").className = "inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-600 text-white";
-                document.getElementById("session-user-name").textContent = authSession.name || "Anggota";
-                document.getElementById("session-user-desc").textContent = "Dapat mengedit profil & menambah keturunan pada cabang Anda (menunggu ACC Superadmin).";
+                if (isSuperadmin()) {
+                    document.getElementById("session-role-badge").textContent = "👑 Superadmin";
+                    document.getElementById("session-role-badge").className = "inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber-600 text-white";
+                    document.getElementById("session-user-name").textContent = "Administrator Utama";
+                    document.getElementById("session-user-desc").textContent = "Akses penuh untuk mengelola seluruh cabang, kode akses, & menyetujui pembaruan.";
+                    adminMgr.classList.remove("hidden");
+                    renderMemberCodesManager();
+                } else {
+                    document.getElementById("session-role-badge").textContent = "🔑 Anggota Terverifikasi";
+                    document.getElementById("session-role-badge").className = "inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-600 text-white";
+                    document.getElementById("session-user-name").textContent = authSession.name || "Anggota";
+                    document.getElementById("session-user-desc").textContent = "Anda dapat memperbarui profil pribadi, pasangan, serta anak/keturunan langsung Anda (menunggu ACC Superadmin).";
+                    adminMgr.classList.add("hidden");
+                }
             } else {
                 loginSec.classList.remove("hidden");
                 sessionSec.classList.add("hidden");
-                managerSec.classList.add("hidden");
+                adminMgr.classList.add("hidden");
             }
 
             openModal("modal-auth");
-            if (!isSuperadmin() && !isMemberAuthenticated()) {
-                setTimeout(() => document.getElementById("input-auth-code").focus(), 50);
-            }
         }
 
-        function handleAuthLoginSubmit(e) {
+        async function handleAuthLoginSubmit(e) {
             e.preventDefault();
             const rawCode = document.getElementById("input-auth-code").value.trim().toUpperCase();
             if (!rawCode) return;
 
-            const adminPin = String(appState.superadminPin || DEFAULT_SUPERADMIN_PIN).trim().toUpperCase();
-            if (rawCode === adminPin) {
+            if (getGasUrl()) {
+                await pullFromGoogleSheets(true);
+            }
+
+            const activePin = String(appState.superadminPin || DEFAULT_SUPERADMIN_PIN).trim().toUpperCase();
+            if (rawCode === activePin) {
                 authSession = { role: "superadmin", personId: null, treeId: null, name: "Superadmin" };
                 saveAuthSession();
                 closeModal("modal-auth");
@@ -5486,52 +4815,55 @@
                 return;
             }
 
-            let foundPerson = null;
+            let foundMember = null;
             let foundTree = null;
             for (const t of appState.trees) {
                 const match = (t.people || []).find(p => p.accessCode && String(p.accessCode).trim().toUpperCase() === rawCode);
                 if (match) {
-                    foundPerson = match;
+                    foundMember = match;
                     foundTree = t;
                     break;
                 }
             }
 
-            if (foundPerson && foundTree) {
+            if (foundMember && foundTree) {
                 authSession = {
                     role: "member",
-                    personId: foundPerson.id,
+                    personId: foundMember.id,
                     treeId: foundTree.id,
-                    name: foundPerson.name
+                    name: foundMember.name
                 };
                 saveAuthSession();
                 appState.activeTreeId = foundTree.id;
-                foundTree.focusedId = foundPerson.id;
+                foundTree.focusedId = foundMember.id;
                 closeModal("modal-auth");
                 renderTree();
                 centerOnFocusedNode(false);
-                showToast(`Selamat datang, ${foundPerson.name}! Cabang keturunan Anda siap diedit.`);
-            } else {
-                showToast("Kode akses tidak ditemukan. Periksa kembali kode dari Superadmin.");
+                showToast(`Selamat datang, ${foundMember.name}! Cabang keturunan Anda siap diperbarui.`);
+                return;
             }
+
+            showToast("Kode akses tidak dikenali. Periksa kembali kode Anda atau hubungi Superadmin.");
         }
 
-        function handleLogoutAuth() {
+        function handleAuthLogout() {
             authSession = { role: "guest", personId: null, treeId: null, name: "Pengunjung" };
             saveAuthSession();
             closeModal("modal-auth");
             renderTree();
-            showToast("Keluar dari sesi edit. Kembali ke Mode Lihat.");
+            showToast("Anda keluar ke Mode Lihat (Pengunjung).");
         }
 
-        function renderSuperadminMemberCodes() {
+        function renderMemberCodesManager() {
+            if (!isSuperadmin()) return;
             const tree = getActiveTree();
+            document.getElementById("input-superadmin-pin").value = appState.superadminPin || DEFAULT_SUPERADMIN_PIN;
             document.getElementById("code-tree-name").textContent = tree.name;
-            const container = document.getElementById("member-codes-list");
-            container.innerHTML = "";
 
+            const listEl = document.getElementById("member-codes-list");
+            listEl.innerHTML = "";
             if (!tree.people || tree.people.length === 0) {
-                container.innerHTML = `<div class="p-4 text-center text-slate-400">Belum ada anggota dalam silsilah ini.</div>`;
+                listEl.innerHTML = `<div class="p-4 text-center text-slate-400">Belum ada anggota pada data keluarga ini.</div>`;
                 return;
             }
 
@@ -5545,83 +4877,107 @@
                         <div class="text-[10px] text-slate-500">${p.gender === "F" ? "Perempuan" : "Laki-laki"}${p.birth ? " • " + escapeHtml(p.birth) : ""}</div>
                     </div>
                     <div class="flex items-center gap-1 shrink-0">
-                        <span class="font-mono font-bold text-[11px] px-2 py-1 rounded bg-slate-100 border border-slate-200 text-slate-800">${codeVal ? escapeHtml(codeVal) : "Belum ada"}</span>
-                        <button type="button" class="btn-gen-one px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[10px] border border-emerald-200" title="Buat Kode Baru">🔄</button>
+                        <span class="font-mono font-bold px-2 py-1 rounded bg-slate-100 border border-slate-200 text-slate-800 text-[11px]">${codeVal || "Belum ada"}</span>
+                        <button type="button" class="btn-gen-one px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[10px] border border-emerald-200" title="Buat/Acak Kode Baru">↻</button>
                         ${codeVal ? `<button type="button" class="btn-copy-one px-2 py-1 rounded bg-slate-800 hover:bg-slate-900 text-white font-bold text-[10px]" title="Salin Kode">Salin</button>` : ""}
                     </div>
                 `;
-                row.querySelector(".btn-gen-one").addEventListener("click", async () => {
+                row.querySelector(".btn-gen-one").addEventListener("click", () => {
                     p.accessCode = generateUniqueAccessCode(p.name);
                     saveState(true);
-                    renderSuperadminMemberCodes();
+                    renderMemberCodesManager();
                     showToast(`Kode akses baru untuk ${p.name}: ${p.accessCode}`);
                 });
                 const copyBtn = row.querySelector(".btn-copy-one");
                 if (copyBtn) {
                     copyBtn.addEventListener("click", () => {
-                        copyTextFallback(codeVal);
-                        showToast(`Kode ${codeVal} (${p.name}) disalin!`);
+                        navigator.clipboard.writeText(codeVal)
+                            .then(() => showToast(`Kode ${codeVal} (${p.name}) disalin!`))
+                            .catch(() => showToast("Gagal menyalin kode."));
                     });
                 }
-                container.appendChild(row);
+                listEl.appendChild(row);
             });
         }
 
-        function copyTextFallback(text) {
-            if (navigator.clipboard && window.isSecureContext) {
-                navigator.clipboard.writeText(text).catch(() => {});
-            }
-            const ta = document.createElement("textarea");
-            ta.value = text;
-            ta.style.position = "fixed";
-            ta.style.opacity = "0";
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand("copy");
-            document.body.removeChild(ta);
+        function generateAllMemberCodes() {
+            if (!isSuperadmin()) return;
+            const tree = getActiveTree();
+            let generatedCount = 0;
+            tree.people.forEach(p => {
+                if (!p.accessCode) {
+                    p.accessCode = generateUniqueAccessCode(p.name);
+                    generatedCount++;
+                }
+            });
+            saveState(true);
+            renderMemberCodesManager();
+            showToast(generatedCount > 0 ? `${generatedCount} kode akses baru dibuat & disinkronkan!` : "Semua anggota sudah memiliki kode akses.");
         }
 
-        function copyShareableFamilyLink() {
+        async function syncCodesAndPinToSheets() {
+            if (!isSuperadmin()) return;
             const gasUrl = getGasUrl();
             if (!gasUrl) {
-                showToast("Hubungkan URL Web App Google Sheets terlebih dahulu.");
+                showToast("Hubungkan Google Sheets terlebih dahulu.");
                 return;
             }
-            const shareUrl = new URL(window.location.href.split("?")[0]);
-            shareUrl.searchParams.set("gas", gasUrl);
-            copyTextFallback(shareUrl.toString());
-            showToast("Tautan keluarga (otomatis terhubung ke Google Sheets) berhasil disalin!");
+            try {
+                updateSyncIndicator("syncing");
+                await postToGasWebApp(gasUrl, {
+                    action: "save_auth_settings",
+                    superadminPin: appState.superadminPin || DEFAULT_SUPERADMIN_PIN,
+                    allTrees: appState.trees
+                });
+                updateSyncIndicator("ok");
+                showToast("PIN & Kode Akses berhasil dikirim ke Google Sheets!");
+            } catch (e) {
+                updateSyncIndicator("error");
+                showToast("Gagal menyinkronkan kode ke Sheets: " + e.message);
+            }
+        }
+
+        async function saveSuperadminPinHandler() {
+            if (!isSuperadmin()) return;
+            const newPin = document.getElementById("input-superadmin-pin").value.trim().toUpperCase();
+            if (newPin.length < 4) {
+                showToast("PIN Superadmin minimal 4 karakter.");
+                return;
+            }
+            appState.superadminPin = newPin;
+            saveState(false);
+            await syncCodesAndPinToSheets();
+            showToast("PIN Superadmin berhasil diperbarui!");
         }
 
         function openReviewPendingModal() {
             if (!isSuperadmin()) return;
-            const list = document.getElementById("pending-approvals-list");
+            const listEl = document.getElementById("pending-approvals-list");
             const pending = appState.pendingRequests || [];
-            list.innerHTML = "";
+            listEl.innerHTML = "";
 
             if (pending.length === 0) {
-                list.innerHTML = `<div class="p-6 text-center text-slate-400">Tidak ada pembaruan dari anggota yang menunggu peninjauan.</div>`;
+                listEl.innerHTML = `<div class="p-6 text-center text-slate-400">Tidak ada pembaruan anggota yang menunggu peninjauan.</div>`;
             } else {
                 pending.forEach(req => {
                     const card = document.createElement("div");
-                    card.className = "p-3 rounded-xl border border-amber-200 bg-amber-50/50 space-y-2";
+                    card.className = "p-3 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2";
                     card.innerHTML = `
                         <div class="flex items-start justify-between gap-2">
                             <div>
                                 <span class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-600 text-white">${escapeHtml(req.treeName || "Silsilah")}</span>
-                                <span class="text-[10px] text-slate-500 ml-1">${escapeHtml(formatWibDateTime(req.createdAt))}</span>
                                 <div class="font-bold text-slate-900 mt-1">${escapeHtml(req.summary || "Pembaruan Data")}</div>
-                                <div class="text-[11px] text-slate-600">Diajukan oleh: <strong>${escapeHtml(req.requesterName || "Anggota")}</strong></div>
+                                <div class="text-[11px] text-slate-500">Diajukan oleh: <strong>${escapeHtml(req.requesterName || "Anggota")}</strong> • ${escapeHtml(formatWibDateTime(req.createdAt))}</div>
                             </div>
                         </div>
-                        <div class="flex items-center justify-end gap-2 pt-1 border-t border-amber-200/70">
-                            <button type="button" class="btn-reject-req px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold">✕ Tolak</button>
-                            <button type="button" class="btn-approve-req px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-2xs">✓ Setujui & Terapkan</button>
+                        <div class="flex items-center justify-end gap-2 pt-1 border-t border-amber-200/60">
+                            <button type="button" class="btn-reject px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold">✕ Tolak</button>
+                            <button type="button" class="btn-approve px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-xs">✓ Setujui & Terapkan</button>
                         </div>
                     `;
-                    card.querySelector(".btn-approve-req").addEventListener("click", () => resolvePendingRequest(req.id, true));
-                    card.querySelector(".btn-reject-req").addEventListener("click", () => resolvePendingRequest(req.id, false));
-                    list.appendChild(card);
+                    card.querySelector(".btn-approve").addEventListener("click", () => resolvePendingRequest(req.id, true));
+                    card.querySelector(".btn-reject").addEventListener("click", () => resolvePendingRequest(req.id, false));
+                    listEl.appendChild(card);
                 });
             }
 
@@ -5633,13 +4989,12 @@
             const req = (appState.pendingRequests || []).find(r => r.id === requestId);
             if (!req) return;
 
-            const targetTree = appState.trees.find(t => t.id === req.treeId || t.name === req.treeName) || getActiveTree();
-
-            if (isApproved && req.data) {
-                const d = req.data;
+            if (isApproved) {
+                const targetTree = appState.trees.find(t => t.id === req.treeId || t.name === req.treeName) || getActiveTree();
+                const d = req.data || {};
                 if (req.actionType === "add_new_relative" && d.newPerson) {
                     const focused = getPerson(d.targetId, targetTree);
-                    if (focused && !targetTree.people.some(p => p.id === d.newPerson.id)) {
+                    if (focused) {
                         targetTree.people.push(d.newPerson);
                         applyRelationToTarget(focused, d.newPerson, d.relType, d.opts || {}, targetTree);
                     }
@@ -5664,16 +5019,7 @@
                         });
                     }
                 } else if (req.actionType === "delete_person" && d.personId) {
-                    const delId = d.personId;
-                    targetTree.people.forEach(p => {
-                        if (p.fatherId === delId) p.fatherId = null;
-                        if (p.motherId === delId) p.motherId = null;
-                        if (p.spouses) p.spouses = p.spouses.filter(s => s.id !== delId);
-                    });
-                    targetTree.people = targetTree.people.filter(p => p.id !== delId);
-                    if (targetTree.focusedId === delId) {
-                        targetTree.focusedId = targetTree.people.length ? targetTree.people[0].id : null;
-                    }
+                    executeDeletePersonFromTree(targetTree, d.personId);
                 } else if (req.actionType === "reorder_siblings" && Array.isArray(d.orders)) {
                     d.orders.forEach(o => {
                         const p = getPerson(o.id, targetTree);
@@ -5697,233 +5043,609 @@
                     });
                 } catch (e) {}
             }
-
             showToast(isApproved ? "Pembaruan disetujui & diterapkan ke bagan!" : "Pengajuan pembaruan ditolak.");
+        }
+
+        // ==========================================
+        // 8. EXPORT & BACKUP TOOLS (PNG / CSV / JSON)
+        // ==========================================
+        async function resolveImageForCanvasExport(srcUrl, person) {
+            const fallbackUrl = getAvatarFallback(person);
+            if (!srcUrl || srcUrl.startsWith("data:")) {
+                return srcUrl || fallbackUrl;
+            }
+            try {
+                const res = await fetch(srcUrl, { mode: "cors", credentials: "omit" });
+                if (res.ok) {
+                    const blob = await res.blob();
+                    const dataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onload = () => resolve(reader.result);
+                        reader.onerror = reject;
+                        reader.readAsDataURL(blob);
+                    });
+                    if (dataUrl) return dataUrl;
+                }
+            } catch (e) {}
+
+            const driveMatch = String(srcUrl).match(/[?&]id=([a-zA-Z0-9_-]+)/) || String(srcUrl).match(/\/d\/([a-zA-Z0-9_-]+)/);
+            const gasUrl = getGasUrl();
+            if (driveMatch && driveMatch[1] && gasUrl) {
+                try {
+                    const json = await postToGasWebApp(gasUrl, {
+                        action: "get_photo_base64",
+                        fileId: driveMatch[1]
+                    });
+                    if (json && json.status === "ok" && json.dataUrl) {
+                        return json.dataUrl;
+                    }
+                } catch (e) {}
+            }
+            return fallbackUrl;
+        }
+
+        function loadExportCanvasImage(src) {
+            return new Promise((resolve) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = () => resolve(null);
+                img.src = src;
+            });
+        }
+
+        function drawTruncatedCanvasText(ctx, text, x, y, maxWidth) {
+            if (!text) return;
+            const str = String(text);
+            if (ctx.measureText(str).width <= maxWidth) {
+                ctx.fillText(str, x, y);
+                return;
+            }
+            let clipped = str;
+            while (clipped.length > 1 && ctx.measureText(clipped + "…").width > maxWidth) {
+                clipped = clipped.slice(0, -1);
+            }
+            ctx.fillText(clipped + "…", x, y);
+        }
+
+        async function exportChartAsPNG() {
+            const tree = getActiveTree();
+            const cards = Array.from(document.querySelectorAll("#tree-nodes-container > div"));
+            const lines = Array.from(document.querySelectorAll("#tree-lines-svg line"));
+            const dots = Array.from(document.querySelectorAll("#tree-lines-svg circle"));
+            const loveIcons = Array.from(document.querySelectorAll("#tree-lines-svg g[data-love-icon]"));
+            if (cards.length === 0) {
+                showToast("Belum ada bagan untuk diekspor.");
+                return;
+            }
+            showToast("Menyiapkan gambar HD (PNG) beserta foto profil...");
+
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            cards.forEach(c => {
+                const match = c.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
+                if (match) {
+                    const x = parseFloat(match[1]);
+                    const y = parseFloat(match[2]);
+                    minX = Math.min(minX, x);
+                    minY = Math.min(minY, y);
+                    maxX = Math.max(maxX, x + CARD_W);
+                    maxY = Math.max(maxY, y + CARD_H);
+                }
+            });
+
+            const pad = 48;
+            const headerOffset = 52;
+            const width = Math.max(600, maxX - minX + pad * 2);
+            const height = Math.max(400, maxY - minY + pad * 2 + headerOffset);
+
+            const canvas = document.createElement("canvas");
+            const dpr = 2;
+            canvas.width = width * dpr;
+            canvas.height = height * dpr;
+            const ctx = canvas.getContext("2d");
+            ctx.scale(dpr, dpr);
+
+            ctx.fillStyle = "#f8fafc";
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "bold 16px Inter, sans-serif";
+            ctx.fillText(`Silsilah Keluarga: ${tree.name}`, pad, 34);
+
+            const offsetX = -minX + pad;
+            const offsetY = -minY + pad + headerOffset;
+
+            lines.forEach(l => {
+                ctx.beginPath();
+                ctx.moveTo(parseFloat(l.getAttribute("x1")) + offsetX, parseFloat(l.getAttribute("y1")) + offsetY);
+                ctx.lineTo(parseFloat(l.getAttribute("x2")) + offsetX, parseFloat(l.getAttribute("y2")) + offsetY);
+                ctx.strokeStyle = l.getAttribute("stroke") || "#94a3b8";
+                ctx.lineWidth = parseFloat(l.getAttribute("stroke-width") || "2");
+                if (l.getAttribute("stroke-dasharray")) {
+                    ctx.setLineDash([5, 5]);
+                } else {
+                    ctx.setLineDash([]);
+                }
+                ctx.stroke();
+            });
+            ctx.setLineDash([]);
+
+            dots.forEach(d => {
+                const cx = parseFloat(d.getAttribute("cx")) + offsetX;
+                const cy = parseFloat(d.getAttribute("cy")) + offsetY;
+                const r = parseFloat(d.getAttribute("r") || "2.5");
+                ctx.beginPath();
+                ctx.arc(cx, cy, r, 0, Math.PI * 2);
+                ctx.fillStyle = d.getAttribute("fill") || "#64748b";
+                ctx.fill();
+            });
+
+            loveIcons.forEach(g => {
+                const lx = parseFloat(g.getAttribute("data-love-x")) + offsetX;
+                const ly = parseFloat(g.getAttribute("data-love-y")) + offsetY;
+                const isDivorced = g.getAttribute("data-love-icon") === "divorced";
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(lx, ly, 9.5, 0, Math.PI * 2);
+                ctx.fillStyle = "#ffffff";
+                ctx.fill();
+                ctx.lineWidth = 1.6;
+                ctx.strokeStyle = isDivorced ? "#94a3b8" : "#e11d48";
+                ctx.stroke();
+
+                ctx.beginPath();
+                ctx.moveTo(lx, ly + 4.6);
+                ctx.bezierCurveTo(lx - 0.3, ly + 4.3, lx - 5.2, ly + 0.9, lx - 5.2, ly - 2.1);
+                ctx.bezierCurveTo(lx - 5.2, ly - 3.8, lx - 3.9, ly - 5.0, lx - 2.3, ly - 5.0);
+                ctx.bezierCurveTo(lx - 1.3, ly - 5.0, lx - 0.4, ly - 4.5, lx, ly - 3.7);
+                ctx.bezierCurveTo(lx + 0.4, ly - 4.5, lx + 1.3, ly - 5.0, lx + 2.3, ly - 5.0);
+                ctx.bezierCurveTo(lx + 3.9, ly - 5.0, lx + 5.2, ly - 3.8, lx + 5.2, ly - 2.1);
+                ctx.bezierCurveTo(lx + 5.2, ly + 0.9, lx + 0.3, ly + 4.3, lx, ly + 4.6);
+                ctx.closePath();
+                ctx.fillStyle = isDivorced ? "#94a3b8" : "#e11d48";
+                ctx.fill();
+
+                if (isDivorced) {
+                    ctx.beginPath();
+                    ctx.moveTo(lx - 4.5, ly + 4.5);
+                    ctx.lineTo(lx + 4.5, ly - 4.5);
+                    ctx.strokeStyle = "#475569";
+                    ctx.lineWidth = 1.5;
+                    ctx.stroke();
+                }
+                ctx.restore();
+            });
+
+            const { bloodlineIds, halfSiblingIds, nieceNephewIds, auntUncleIds, cousinIds, spouseIds } = computeKinshipSets(tree.focusedId);
+
+            const avatarMap = new Map();
+            await Promise.all(cards.map(async (c) => {
+                const pid = c.dataset.personId;
+                const p = getPerson(pid);
+                if (!p) return;
+                const rawSrc = resolvePhotoUrl(p.photo, p, "w200");
+                const safeDataUrl = await resolveImageForCanvasExport(rawSrc, p);
+                const imgObj = await loadExportCanvasImage(safeDataUrl);
+                avatarMap.set(pid, imgObj);
+            }));
+
+            cards.forEach(c => {
+                const match = c.style.transform.match(/translate\(([-\d.]+)px,\s*([-\d.]+)px\)/);
+                if (!match) return;
+                const x = parseFloat(match[1]) + offsetX;
+                const y = parseFloat(match[2]) + offsetY;
+                const pid = c.dataset.personId;
+                const p = getPerson(pid);
+                const isFocused = pid === tree.focusedId;
+                const isBloodline = bloodlineIds.has(pid);
+                const isHalfSibling = halfSiblingIds.has(pid);
+                const isCollateral = nieceNephewIds.has(pid) || auntUncleIds.has(pid) || cousinIds.has(pid);
+                const isDirectSpouse = spouseIds.has(pid);
+                const isDeceased = p && p.status === "deceased";
+
+                let bgFill = "#f0f9ff";
+                let borderStroke = "#0369a1";
+                let badgeBg = "#0369a1";
+                if (isFocused) {
+                    bgFill = "#d1fae5";
+                    borderStroke = "#059669";
+                    badgeBg = "#059669";
+                } else if (isBloodline) {
+                    bgFill = "#fef2f2";
+                    borderStroke = "#991b1b";
+                    badgeBg = "#991b1b";
+                } else if (isHalfSibling) {
+                    bgFill = "#fffbeb";
+                    borderStroke = "#d97706";
+                    badgeBg = "#d97706";
+                } else if (isCollateral) {
+                    bgFill = "#faf5ff";
+                    borderStroke = "#7e22ce";
+                    badgeBg = "#7e22ce";
+                } else if (isDirectSpouse) {
+                    bgFill = "#fdf2f8";
+                    borderStroke = "#db2777";
+                    badgeBg = "#db2777";
+                }
+
+                ctx.fillStyle = bgFill;
+                ctx.strokeStyle = borderStroke;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.roundRect(x, y, CARD_W, CARD_H, 12);
+                ctx.fill();
+                ctx.stroke();
+
+                const avatarCx = x + 28;
+                const avatarCy = y + CARD_H / 2;
+                const avatarR = 19;
+                const avatarImg = avatarMap.get(pid);
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
+                ctx.closePath();
+                ctx.clip();
+                if (avatarImg) {
+                    const iw = avatarImg.naturalWidth || avatarImg.width || (avatarR * 2);
+                    const ih = avatarImg.naturalHeight || avatarImg.height || (avatarR * 2);
+                    const scale = Math.max((avatarR * 2) / iw, (avatarR * 2) / ih);
+                    const dw = iw * scale;
+                    const dh = ih * scale;
+                    ctx.drawImage(avatarImg, avatarCx - dw / 2, avatarCy - dh / 2, dw, dh);
+                } else {
+                    ctx.fillStyle = "#ffffff";
+                    ctx.fillRect(avatarCx - avatarR, avatarCy - avatarR, avatarR * 2, avatarR * 2);
+                }
+                ctx.restore();
+
+                ctx.beginPath();
+                ctx.arc(avatarCx, avatarCy, avatarR, 0, Math.PI * 2);
+                ctx.strokeStyle = borderStroke;
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                const textX = x + 55;
+                const maxTextW = CARD_W - 64;
+                const kinshipLabel = (c.dataset.kinshipLabel || "").toUpperCase();
+                let curY = y + 14;
+
+                if (kinshipLabel || isDeceased) {
+                    ctx.font = "bold 7.5px Inter, sans-serif";
+                    let cursorX = textX;
+                    if (kinshipLabel) {
+                        const badgeW = Math.min(maxTextW - (isDeceased ? 30 : 0), ctx.measureText(kinshipLabel).width + 8);
+                        ctx.fillStyle = badgeBg;
+                        ctx.beginPath();
+                        ctx.roundRect(cursorX, curY, badgeW, 12, 3);
+                        ctx.fill();
+                        ctx.fillStyle = "#ffffff";
+                        drawTruncatedCanvasText(ctx, kinshipLabel, cursorX + 4, curY + 8.8, badgeW - 8);
+                        cursorX += badgeW + 3;
+                    }
+                    if (isDeceased) {
+                        const almW = 25;
+                        ctx.fillStyle = "#334155";
+                        ctx.beginPath();
+                        ctx.roundRect(cursorX, curY, almW, 12, 3);
+                        ctx.fill();
+                        ctx.fillStyle = "#ffffff";
+                        ctx.fillText("ALM", cursorX + 3.5, curY + 8.8);
+                    }
+                    curY += 23;
+                } else {
+                    curY += 12;
+                }
+
+                ctx.fillStyle = "#0f172a";
+                ctx.font = "bold 11px Inter, sans-serif";
+                drawTruncatedCanvasText(ctx, p ? p.name : "", textX, curY, maxTextW);
+                curY += 13;
+
+                if (viewState.showDetails) {
+                    const ageStr = c.dataset.ageText || "";
+                    if (ageStr) {
+                        ctx.fillStyle = isDeceased ? "#334155" : "#475569";
+                        ctx.font = isDeceased ? "600 9.5px Inter, sans-serif" : "9.5px Inter, sans-serif";
+                        drawTruncatedCanvasText(ctx, ageStr, textX, curY, maxTextW);
+                        curY += 12;
+                    }
+                }
+
+                const locStr = c.dataset.locationText || "";
+                if (locStr) {
+                    ctx.fillStyle = "#475569";
+                    ctx.font = "500 8.5px Inter, sans-serif";
+                    drawTruncatedCanvasText(ctx, `📍 ${locStr}`, textX, curY, maxTextW);
+                }
+            });
+
+            const link = document.createElement("a");
+            link.download = `${tree.name.replace(/\s+/g, "_")}_Bagan_HD.png`;
+            link.href = canvas.toDataURL("image/png");
+            link.click();
+            showToast("Gambar PNG HD berhasil diunduh!");
+        }
+
+        function exportTreeAsCSV() {
+            const tree = getActiveTree();
+            const headers = ["ID", "Nama", "Jenis_Kelamin", "Tahun_Lahir", "Tahun_Wafat", "Status", "Ayah_ID", "Ibu_ID", "Domisili", "Catatan", "Foto_URL"];
+            const rows = [headers.join(",")];
+            tree.people.forEach(p => {
+                const vals = [
+                    p.id, p.name, p.gender, p.birth, p.death, p.status,
+                    p.fatherId || "", p.motherId || "", p.location || "", p.notes || "", p.photo || ""
+                ].map(v => `"${String(v || "").replace(/"/g, '""')}"`);
+                rows.push(vals.join(","));
+            });
+            downloadTextFile(rows.join("\n"), `${tree.name.replace(/\s+/g, "_")}.csv`, "text/csv;charset=utf-8;");
+            showToast("File CSV Spreadsheet berhasil diunduh!");
+        }
+
+        function exportAllAsJSON() {
+            downloadTextFile(JSON.stringify(appState, null, 2), `Backup_Silsilah_${Date.now()}.json`, "application/json");
+            showToast("File cadangan JSON berhasil diunduh!");
+        }
+
+        function downloadTextFile(content, filename, mime) {
+            const blob = new Blob([content], { type: mime });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = filename;
+            a.click();
+            URL.revokeObjectURL(url);
         }
 
         // ==========================================
         // 9. EVENT LISTENERS & BOOTSTRAP
         // ==========================================
-        function initApp() {
-            document.getElementById("gas-code-box").value = GOOGLE_APPS_SCRIPT_TEMPLATE;
-            document.getElementById("input-gas-url").value = getGasUrl();
-            updateSyncIndicator();
-            updateSpreadsheetLinkUI();
-
-            setupViewportControls();
-            setupPhotoViewerControls();
-            syncDirectoryLocationByViewport();
-            renderTree();
-            centerOnFocusedNode(true);
-
-            window.addEventListener("resize", () => {
-                syncDirectoryLocationByViewport();
-                positionMemberPopover();
-            });
-
-            if (getGasUrl()) {
-                pullTreesFromGoogleSheets(true);
-            }
+        function bindEvents() {
+            let pendingTreeAction = null;
 
             document.getElementById("tree-selector").addEventListener("change", (e) => {
                 appState.activeTreeId = e.target.value;
                 saveState(false);
                 renderTree();
-                centerOnFocusedNode(true);
+                centerOnFocusedNode(false);
             });
 
-            document.getElementById("btn-new-tree").addEventListener("click", () => openTreeManageModal("create"));
-            document.getElementById("btn-rename-tree").addEventListener("click", () => openTreeManageModal("rename"));
-            document.getElementById("btn-delete-tree").addEventListener("click", () => openTreeManageModal("delete"));
-            document.getElementById("form-tree-manage").addEventListener("submit", handleTreeManageSubmit);
-
-            document.getElementById("btn-auth-menu").addEventListener("click", openAuthModal);
-            document.getElementById("form-auth-login").addEventListener("submit", handleAuthLoginSubmit);
-            document.getElementById("btn-logout-auth").addEventListener("click", handleLogoutAuth);
-            document.getElementById("btn-open-review").addEventListener("click", openReviewPendingModal);
-
-            document.getElementById("btn-save-superadmin-pin").addEventListener("click", async () => {
+            document.getElementById("btn-new-tree").addEventListener("click", () => {
                 if (!isSuperadmin()) return;
-                const newPin = document.getElementById("input-superadmin-pin").value.trim().toUpperCase();
-                if (!newPin) {
-                    showToast("PIN Superadmin tidak boleh kosong.");
-                    return;
-                }
-                appState.superadminPin = newPin;
-                saveState(false);
-                await syncAuthSettingsToGoogleSheets(false);
+                pendingTreeAction = "create";
+                document.getElementById("tree-manage-title").textContent = "Tambah Data Keluarga Baru";
+                document.getElementById("tree-name-input-box").classList.remove("hidden");
+                document.getElementById("tree-delete-warning").classList.add("hidden");
+                document.getElementById("input-tree-name").value = "";
+                document.getElementById("btn-submit-tree-manage").textContent = "Buat Data";
+                document.getElementById("btn-submit-tree-manage").className = "px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm";
+                openModal("modal-tree-manage");
+                setTimeout(() => document.getElementById("input-tree-name").focus(), 50);
             });
 
-            document.getElementById("btn-generate-all-codes").addEventListener("click", async () => {
+            document.getElementById("btn-rename-tree").addEventListener("click", () => {
                 if (!isSuperadmin()) return;
-                const tree = getActiveTree();
-                let created = 0;
-                tree.people.forEach(p => {
-                    if (!p.accessCode) {
-                        p.accessCode = generateUniqueAccessCode(p.name);
-                        created++;
+                const activeTree = getActiveTree();
+                pendingTreeAction = "rename";
+                document.getElementById("tree-manage-title").textContent = "Ubah Nama Data Keluarga";
+                document.getElementById("tree-name-input-box").classList.remove("hidden");
+                document.getElementById("tree-delete-warning").classList.add("hidden");
+                document.getElementById("input-tree-name").value = activeTree.name;
+                document.getElementById("btn-submit-tree-manage").textContent = "Simpan Nama";
+                document.getElementById("btn-submit-tree-manage").className = "px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-sm";
+                openModal("modal-tree-manage");
+                setTimeout(() => document.getElementById("input-tree-name").focus(), 50);
+            });
+
+            document.getElementById("btn-delete-tree").addEventListener("click", () => {
+                if (!isSuperadmin()) return;
+                const activeTree = getActiveTree();
+                pendingTreeAction = "delete";
+                document.getElementById("tree-manage-title").textContent = "Hapus Data Keluarga";
+                document.getElementById("tree-name-input-box").classList.add("hidden");
+                const warn = document.getElementById("tree-delete-warning");
+                warn.classList.remove("hidden");
+                warn.innerHTML = appState.trees.length > 1
+                    ? `Anda yakin ingin menghapus <strong>${escapeHtml(activeTree.name)}</strong> beserta seluruh anggota di dalamnya?`
+                    : `Ini adalah satu-satunya data keluarga. Menghapusnya akan mengosongkan seluruh anggota pada <strong>${escapeHtml(activeTree.name)}</strong>.`;
+                document.getElementById("btn-submit-tree-manage").textContent = "Ya, Hapus";
+                document.getElementById("btn-submit-tree-manage").className = "px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm";
+                openModal("modal-tree-manage");
+            });
+
+            document.getElementById("form-tree-manage").addEventListener("submit", async (e) => {
+                e.preventDefault();
+                if (!isSuperadmin()) return;
+                const activeTree = getActiveTree();
+                const gasUrl = getGasUrl();
+
+                if (pendingTreeAction === "create") {
+                    const name = document.getElementById("input-tree-name").value.trim();
+                    if (!name) return;
+                    const newTree = {
+                        id: "tree_" + Date.now(),
+                        name,
+                        focusedId: null,
+                        people: []
+                    };
+                    appState.trees.push(newTree);
+                    appState.activeTreeId = newTree.id;
+                    closeModal("modal-tree-manage");
+                    saveState(true);
+                    renderTree();
+                    showToast(`Data "${name}" dibuat!`);
+                } else if (pendingTreeAction === "rename") {
+                    const newName = document.getElementById("input-tree-name").value.trim();
+                    if (!newName) return;
+                    const oldName = activeTree.name;
+                    if (newName === oldName) {
+                        closeModal("modal-tree-manage");
+                        return;
                     }
-                });
-                saveState(false);
-                renderSuperadminMemberCodes();
-                await syncAuthSettingsToGoogleSheets(true);
-                showToast(created > 0 ? `${created} kode akses baru dibuat & dikirim ke Google Sheets!` : "Semua anggota sudah memiliki kode akses.");
-            });
-
-            document.getElementById("btn-sync-codes-sheets").addEventListener("click", async () => {
-                if (!isSuperadmin()) return;
-                await syncAuthSettingsToGoogleSheets(false);
-            });
-
-            document.getElementById("btn-copy-family-link").addEventListener("click", copyShareableFamilyLink);
-            document.getElementById("btn-copy-family-link-auth").addEventListener("click", copyShareableFamilyLink);
-
-            document.getElementById("btn-empty-connect-sheets").addEventListener("click", () => {
-                if (!isSuperadmin()) {
-                    openAuthModal();
-                    showToast("Masuk sebagai Superadmin untuk mengatur koneksi Google Sheets.");
-                    return;
+                    activeTree.name = newName;
+                    closeModal("modal-tree-manage");
+                    saveState(false);
+                    renderTreeSelector();
+                    if (gasUrl) {
+                        try {
+                            updateSyncIndicator("syncing");
+                            await postToGasWebApp(gasUrl, { action: "rename_tree", oldName, newName });
+                            updateSyncIndicator("ok");
+                        } catch (err) {
+                            updateSyncIndicator("error");
+                            showToast("Gagal ubah nama tab di Sheets: " + err.message);
+                            return;
+                        }
+                    }
+                    showToast(`Nama diubah menjadi "${newName}"!`);
+                } else if (pendingTreeAction === "delete") {
+                    const targetName = activeTree.name;
+                    if (appState.trees.length > 1) {
+                        appState.trees = appState.trees.filter(t => t.id !== activeTree.id);
+                        appState.activeTreeId = appState.trees[0].id;
+                    } else {
+                        activeTree.name = "Silsilah Utama";
+                        activeTree.focusedId = null;
+                        activeTree.people = [];
+                    }
+                    closeModal("modal-tree-manage");
+                    saveState(false);
+                    renderTree();
+                    if (gasUrl) {
+                        try {
+                            updateSyncIndicator("syncing");
+                            await postToGasWebApp(gasUrl, { action: "delete_tree", treeName: targetName });
+                            updateSyncIndicator("ok");
+                        } catch (err) {
+                            updateSyncIndicator("error");
+                            showToast("Gagal hapus tab di Sheets: " + err.message);
+                            return;
+                        }
+                    }
+                    showToast(`Data "${targetName}" telah dihapus.`);
                 }
+            });
+
+            document.getElementById("btn-empty-add-first").addEventListener("click", openFirstPersonModal);
+            document.getElementById("btn-empty-auth")?.addEventListener("click", openAuthModal);
+            document.getElementById("btn-empty-connect-sheets").addEventListener("click", () => {
+                document.getElementById("gas-code-box").value = GOOGLE_APPS_SCRIPT_TEMPLATE;
+                document.getElementById("input-gas-url").value = getGasUrl();
+                updateSpreadsheetLinkUI(null, null);
                 openModal("modal-google-sync");
             });
-            document.getElementById("btn-empty-auth").addEventListener("click", openAuthModal);
-            document.getElementById("btn-empty-add-first").addEventListener("click", openFirstPersonModal);
             document.getElementById("form-first-person").addEventListener("submit", handleFirstPersonSubmit);
 
             document.getElementById("filter-ancestors").addEventListener("change", (e) => {
                 viewState.ancestorDepth = parseInt(e.target.value, 10);
-                document.getElementById("mobile-filter-ancestors").value = e.target.value;
+                const mobAnc = document.getElementById("mobile-filter-ancestors");
+                if (mobAnc) mobAnc.value = e.target.value;
                 renderTree();
             });
             document.getElementById("filter-descendants").addEventListener("change", (e) => {
                 viewState.descendantDepth = parseInt(e.target.value, 10);
-                document.getElementById("mobile-filter-descendants").value = e.target.value;
+                const mobDesc = document.getElementById("mobile-filter-descendants");
+                if (mobDesc) mobDesc.value = e.target.value;
                 renderTree();
             });
-
-            document.getElementById("mobile-filter-ancestors").addEventListener("change", (e) => {
+            document.getElementById("mobile-filter-ancestors")?.addEventListener("change", (e) => {
                 viewState.ancestorDepth = parseInt(e.target.value, 10);
                 document.getElementById("filter-ancestors").value = e.target.value;
                 renderTree();
             });
-            document.getElementById("mobile-filter-descendants").addEventListener("change", (e) => {
+            document.getElementById("mobile-filter-descendants")?.addEventListener("change", (e) => {
                 viewState.descendantDepth = parseInt(e.target.value, 10);
                 document.getElementById("filter-descendants").value = e.target.value;
                 renderTree();
             });
 
-            const syncMobileCheckboxState = (desktopId, checked) => {
-                const mobileCb = document.querySelector(`.mobile-sync-check[data-sync-toggle="${desktopId}"]`);
-                if (mobileCb) mobileCb.checked = checked;
-            };
+            function syncMobileCheckboxesFromDesktop() {
+                document.querySelectorAll(".mobile-sync-check").forEach(mobChk => {
+                    const targetId = mobChk.dataset.syncToggle;
+                    const deskChk = document.getElementById(targetId);
+                    if (deskChk) mobChk.checked = deskChk.checked;
+                });
+            }
 
             document.getElementById("toggle-spouses").addEventListener("change", (e) => {
                 viewState.showSpouses = e.target.checked;
-                syncMobileCheckboxState("toggle-spouses", e.target.checked);
+                syncMobileCheckboxesFromDesktop();
                 renderTree();
             });
             document.getElementById("toggle-children").addEventListener("change", (e) => {
                 viewState.showChildren = e.target.checked;
-                syncMobileCheckboxState("toggle-children", e.target.checked);
+                syncMobileCheckboxesFromDesktop();
                 renderTree();
             });
             document.getElementById("toggle-siblings").addEventListener("change", (e) => {
                 viewState.showSiblings = e.target.checked;
-                syncMobileCheckboxState("toggle-siblings", e.target.checked);
+                syncMobileCheckboxesFromDesktop();
                 renderTree();
             });
             document.getElementById("toggle-nieces").addEventListener("change", (e) => {
                 viewState.showNieces = e.target.checked;
-                syncMobileCheckboxState("toggle-nieces", e.target.checked);
+                syncMobileCheckboxesFromDesktop();
                 renderTree();
             });
             document.getElementById("toggle-aunts").addEventListener("change", (e) => {
                 viewState.showAunts = e.target.checked;
-                syncMobileCheckboxState("toggle-aunts", e.target.checked);
+                syncMobileCheckboxesFromDesktop();
                 renderTree();
             });
             document.getElementById("toggle-cousins").addEventListener("change", (e) => {
                 viewState.showCousins = e.target.checked;
-                syncMobileCheckboxState("toggle-cousins", e.target.checked);
+                syncMobileCheckboxesFromDesktop();
                 renderTree();
             });
             document.getElementById("toggle-inlaws").addEventListener("change", (e) => {
                 viewState.showInlaws = e.target.checked;
-                syncMobileCheckboxState("toggle-inlaws", e.target.checked);
+                syncMobileCheckboxesFromDesktop();
                 renderTree();
             });
             document.getElementById("toggle-details").addEventListener("change", (e) => {
                 viewState.showDetails = e.target.checked;
-                syncMobileCheckboxState("toggle-details", e.target.checked);
+                syncMobileCheckboxesFromDesktop();
                 renderTree();
             });
 
-            document.querySelectorAll(".mobile-sync-check").forEach(mCb => {
-                mCb.addEventListener("change", (e) => {
-                    const targetDesktopId = e.target.dataset.syncToggle;
-                    const desktopCb = document.getElementById(targetDesktopId);
-                    if (desktopCb) {
-                        desktopCb.checked = e.target.checked;
-                        desktopCb.dispatchEvent(new Event("change"));
+            document.querySelectorAll(".mobile-sync-check").forEach(mobChk => {
+                mobChk.addEventListener("change", (e) => {
+                    const targetId = mobChk.dataset.syncToggle;
+                    const deskChk = document.getElementById(targetId);
+                    if (deskChk) {
+                        deskChk.checked = e.target.checked;
+                        deskChk.dispatchEvent(new Event("change"));
                     }
                 });
             });
 
-            document.getElementById("btn-toggle-mobile-sidebar").addEventListener("click", () => toggleMobileLeftSidebar());
-            document.getElementById("btn-edge-open-sidebar").addEventListener("click", () => toggleMobileLeftSidebar(true));
-            document.getElementById("btn-close-mobile-sidebar").addEventListener("click", () => toggleMobileLeftSidebar(false));
+            document.getElementById("btn-toggle-mobile-sidebar")?.addEventListener("click", () => toggleMobileLeftSidebar());
+            document.getElementById("btn-edge-open-sidebar")?.addEventListener("click", () => toggleMobileLeftSidebar(true));
+            document.getElementById("btn-close-mobile-sidebar")?.addEventListener("click", () => toggleMobileLeftSidebar(false));
+            window.addEventListener("resize", syncDirectoryLocationByViewport);
 
-            // Otomatis sembunyikan sidebar mobile saat diklik/disentuh di luar area sidebar
-            const handleOutsideMobileSidebar = (e) => {
-                if (window.innerWidth >= 768 || !viewState.mobileSidebarOpen) return;
-                const sidebar = document.getElementById("mobile-left-sidebar");
-                const toggleBtn = document.getElementById("btn-toggle-mobile-sidebar");
-                const edgeBtn = document.getElementById("btn-edge-open-sidebar");
-                if (
-                    sidebar && !sidebar.contains(e.target) &&
-                    (!toggleBtn || !toggleBtn.contains(e.target)) &&
-                    (!edgeBtn || !edgeBtn.contains(e.target))
-                ) {
-                    toggleMobileLeftSidebar(false);
-                }
-            };
-            document.addEventListener("mousedown", handleOutsideMobileSidebar);
-            document.addEventListener("touchstart", handleOutsideMobileSidebar, { passive: true });
-
-            document.getElementById("btn-toggle-directory").addEventListener("click", () => toggleDirectoryPanel());
-            document.getElementById("btn-close-directory").addEventListener("click", () => toggleDirectoryPanel(false));
-            document.getElementById("directory-search").addEventListener("input", renderDirectory);
-            document.getElementById("btn-sort-year").addEventListener("click", (e) => {
-                viewState.sortAsc = !viewState.sortAsc;
-                e.target.textContent = viewState.sortAsc ? "Tua → Muda" : "Muda → Tua";
-                renderDirectory();
-            });
-
-            const updateDirectoryFilterTabs = (filterMode) => {
-                viewState.directoryFilter = filterMode;
-                const tabAll = document.getElementById("tab-dir-all");
-                const tabDec = document.getElementById("tab-dir-deceased");
-                if (filterMode === "all") {
-                    tabAll.className = "py-1 px-2 rounded-md bg-white text-slate-800 shadow-xs transition flex items-center justify-center gap-1";
-                    tabDec.className = "py-1 px-2 rounded-md text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1";
-                } else {
-                    tabDec.className = "py-1 px-2 rounded-md bg-slate-800 text-white shadow-xs transition flex items-center justify-center gap-1";
-                    tabAll.className = "py-1 px-2 rounded-md text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1";
-                }
-                renderDirectory();
-            };
-            document.getElementById("tab-dir-all").addEventListener("click", () => updateDirectoryFilterTabs("all"));
-            document.getElementById("tab-dir-deceased").addEventListener("click", () => updateDirectoryFilterTabs("deceased"));
-
-            // Fullscreen Mode Toggle (Supports Desktop & Mobile Browsers)
-            const updateFullscreenBtnUI = () => {
+            // Fullscreen Mode Toggle
+            function updateFullscreenButtonUI() {
                 const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-                document.getElementById("icon-fs-enter").classList.toggle("hidden", isFs);
-                document.getElementById("icon-fs-exit").classList.toggle("hidden", !isFs);
-                const lbl = document.getElementById("label-fullscreen");
-                if (lbl) lbl.textContent = isFs ? "Keluar Penuh" : "Layar Penuh";
-            };
-            document.getElementById("btn-toggle-fullscreen").addEventListener("click", async () => {
+                const iconEnter = document.getElementById("icon-fs-enter");
+                const iconExit = document.getElementById("icon-fs-exit");
+                const labelFs = document.getElementById("label-fullscreen");
+                const btnFs = document.getElementById("btn-toggle-fullscreen");
+                if (iconEnter && iconExit) {
+                    iconEnter.classList.toggle("hidden", isFs);
+                    iconExit.classList.toggle("hidden", !isFs);
+                }
+                if (labelFs) {
+                    labelFs.textContent = isFs ? "Keluar Penuh" : "Layar Penuh";
+                }
+                if (btnFs) {
+                    btnFs.className = isFs
+                        ? "flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 text-white border border-emerald-700 transition"
+                        : "flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition";
+                }
+            }
+
+            document.getElementById("btn-toggle-fullscreen")?.addEventListener("click", async () => {
                 try {
                     const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
                     if (!isFs) {
@@ -5935,73 +5657,112 @@
                         else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
                     }
                 } catch (err) {
-                    showToast("Browser membatasi mode layar penuh otomatis.");
+                    showToast("Browser tidak mengizinkan mode layar penuh otomatis.");
                 }
             });
-            document.addEventListener("fullscreenchange", updateFullscreenBtnUI);
-            document.addEventListener("webkitfullscreenchange", updateFullscreenBtnUI);
+            document.addEventListener("fullscreenchange", updateFullscreenButtonUI);
+            document.addEventListener("webkitfullscreenchange", updateFullscreenButtonUI);
+
+            document.getElementById("btn-toggle-directory").addEventListener("click", () => toggleDirectoryPanel());
+            document.getElementById("btn-close-directory").addEventListener("click", () => toggleDirectoryPanel(false));
+            document.getElementById("directory-search").addEventListener("input", renderDirectory);
+            document.getElementById("btn-sort-year").addEventListener("click", (e) => {
+                viewState.sortAsc = !viewState.sortAsc;
+                e.target.textContent = viewState.sortAsc ? "Tua → Muda" : "Muda → Tua";
+                renderDirectory();
+            });
+
+            function setDirectoryFilterTab(mode) {
+                viewState.directoryFilter = mode;
+                const tabAll = document.getElementById("tab-dir-all");
+                const tabDec = document.getElementById("tab-dir-deceased");
+                if (tabAll && tabDec) {
+                    if (mode === "all") {
+                        tabAll.className = "py-1 px-2 rounded-md bg-white text-slate-800 shadow-xs transition flex items-center justify-center gap-1";
+                        tabDec.className = "py-1 px-2 rounded-md text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1";
+                    } else {
+                        tabDec.className = "py-1 px-2 rounded-md bg-slate-800 text-white shadow-xs transition flex items-center justify-center gap-1";
+                        tabAll.className = "py-1 px-2 rounded-md text-slate-600 hover:text-slate-900 transition flex items-center justify-center gap-1";
+                    }
+                }
+                renderDirectory();
+            }
+            document.getElementById("tab-dir-all")?.addEventListener("click", () => setDirectoryFilterTab("all"));
+            document.getElementById("tab-dir-deceased")?.addEventListener("click", () => setDirectoryFilterTab("deceased"));
 
             document.getElementById("btn-zoom-in").addEventListener("click", () => {
-                const rect = document.getElementById("tree-viewport").getBoundingClientRect();
-                zoomAtPoint(1.2, rect.width / 2, rect.height / 2);
+                const vp = document.getElementById("tree-viewport").getBoundingClientRect();
+                zoomAtPoint(1.2, vp.width / 2, vp.height / 2);
             });
             document.getElementById("btn-zoom-out").addEventListener("click", () => {
-                const rect = document.getElementById("tree-viewport").getBoundingClientRect();
-                zoomAtPoint(0.8, rect.width / 2, rect.height / 2);
+                const vp = document.getElementById("tree-viewport").getBoundingClientRect();
+                zoomAtPoint(0.82, vp.width / 2, vp.height / 2);
             });
             document.getElementById("btn-zoom-reset").addEventListener("click", () => centerOnFocusedNode(true));
-            document.getElementById("btn-undo-layout").addEventListener("click", () => undoTreeLayoutPosition());
-            document.getElementById("btn-lock-layout").addEventListener("click", () => toggleLockTreeLayout());
-            document.getElementById("btn-reset-layout").addEventListener("click", () => resetTreeLayoutPositions());
+            document.getElementById("btn-undo-layout")?.addEventListener("click", undoTreeLayoutPosition);
+            document.getElementById("btn-lock-layout")?.addEventListener("click", toggleLockTreeLayout);
+            document.getElementById("btn-reset-layout")?.addEventListener("click", resetTreeLayoutPositions);
             document.getElementById("btn-center-focus").addEventListener("click", () => centerOnFocusedNode(false));
 
-            document.getElementById("btn-open-add-modal").addEventListener("click", openAddRelativeModal);
-            document.getElementById("btn-open-edit-modal").addEventListener("click", openEditPersonModal);
-
-            document.getElementById("btn-close-popover").addEventListener("click", (e) => {
+            // Floating Member Popover Actions
+            document.getElementById("btn-close-popover")?.addEventListener("click", (e) => {
                 e.stopPropagation();
                 closeMemberPopover();
             });
-            document.getElementById("btn-popover-set-focus").addEventListener("click", (e) => {
-                e.stopPropagation();
-                if (!activePopoverPersonId) return;
-                const targetId = activePopoverPersonId;
-                selectPerson(targetId, false);
-                centerOnFocusedNode(false);
-            });
-            document.getElementById("btn-popover-add").addEventListener("click", (e) => {
-                e.stopPropagation();
-                if (!activePopoverPersonId) return;
-                selectPerson(activePopoverPersonId, false);
-                openAddRelativeModal();
-            });
-            document.getElementById("btn-popover-edit").addEventListener("click", (e) => {
-                e.stopPropagation();
-                if (!activePopoverPersonId) return;
-                selectPerson(activePopoverPersonId, false);
-                openEditPersonModal();
-            });
-            document.getElementById("popover-avatar").addEventListener("click", (e) => {
+            document.getElementById("popover-avatar")?.addEventListener("click", (e) => {
                 e.stopPropagation();
                 if (!activePopoverPersonId) return;
                 const { tree } = getTreeWithPendingPreview(getActiveTree());
                 const person = getPerson(activePopoverPersonId, tree);
                 if (person) openPhotoViewer(person);
             });
-
-            document.getElementById("footer-avatar").addEventListener("click", () => {
+            document.getElementById("footer-avatar")?.addEventListener("click", () => {
                 const { tree } = getTreeWithPendingPreview(getActiveTree());
                 const focused = getPerson(tree.focusedId, tree);
                 if (focused) openPhotoViewer(focused);
             });
-
-            document.getElementById("edit-photo-preview").addEventListener("click", () => {
-                const id = document.getElementById("edit-id").value;
-                const { tree } = getTreeWithPendingPreview(getActiveTree());
-                const person = getPerson(id, tree);
-                const previewSrc = document.getElementById("edit-photo-preview").src;
-                openPhotoViewer(person || { name: "Foto Profil", gender: "M" }, previewSrc);
+            document.getElementById("edit-photo-preview")?.addEventListener("click", () => {
+                const editId = document.getElementById("edit-id")?.value;
+                const person = getPerson(editId);
+                const previewSrc = document.getElementById("edit-photo-preview")?.src;
+                if (person || previewSrc) {
+                    openPhotoViewer(person || { name: document.getElementById("edit-name")?.value || "Foto Profil" }, previewSrc);
+                }
             });
+            document.getElementById("btn-popover-set-focus")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (!activePopoverPersonId) return;
+                const targetId = activePopoverPersonId;
+                selectPerson(targetId, false);
+                centerOnFocusedNode(false);
+            });
+            document.getElementById("btn-popover-add")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (!activePopoverPersonId) return;
+                const targetId = activePopoverPersonId;
+                selectPerson(targetId, false);
+                openAddRelativeModal();
+            });
+            document.getElementById("btn-popover-edit")?.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (!activePopoverPersonId) return;
+                const targetId = activePopoverPersonId;
+                selectPerson(targetId, false);
+                openEditPersonModal();
+            });
+
+            // Auth & Superadmin Modals
+            document.getElementById("btn-auth-menu").addEventListener("click", openAuthModal);
+            document.getElementById("form-auth-login").addEventListener("submit", handleAuthLoginSubmit);
+            document.getElementById("btn-logout-auth").addEventListener("click", handleAuthLogout);
+            document.getElementById("btn-generate-all-codes").addEventListener("click", generateAllMemberCodes);
+            document.getElementById("btn-sync-codes-sheets").addEventListener("click", syncCodesAndPinToSheets);
+            document.getElementById("btn-save-superadmin-pin").addEventListener("click", saveSuperadminPinHandler);
+            document.getElementById("btn-open-review").addEventListener("click", openReviewPendingModal);
+
+            document.getElementById("btn-open-add-modal").addEventListener("click", openAddRelativeModal);
+            document.getElementById("btn-open-edit-modal").addEventListener("click", openEditPersonModal);
+            document.getElementById("btn-open-reorder").addEventListener("click", openReorderModal);
 
             document.querySelectorAll(".rel-choice-btn").forEach(btn => {
                 btn.addEventListener("click", () => {
@@ -6013,36 +5774,55 @@
             document.getElementById("tab-link-existing").addEventListener("click", () => switchAddMode("link"));
             document.getElementById("form-add-new").addEventListener("submit", handleAddNewSubmit);
             document.getElementById("form-link-existing").addEventListener("submit", handleLinkExistingSubmit);
-            document.getElementById("btn-open-reorder").addEventListener("click", openReorderSiblingsModal);
-
             document.getElementById("form-edit-person").addEventListener("submit", handleEditPersonSubmit);
             document.getElementById("btn-delete-person").addEventListener("click", handleDeleteCurrentPerson);
 
+            document.getElementById("edit-photo-file").addEventListener("change", async (e) => {
+                if (e.target.files && e.target.files[0]) {
+                    const previewDataUrl = await compressImageFile(e.target.files[0], 300, 0.75);
+                    if (previewDataUrl) {
+                        document.getElementById("edit-photo-preview").src = previewDataUrl;
+                    }
+                }
+            });
+
             document.getElementById("btn-google-sync").addEventListener("click", () => {
                 if (!isSuperadmin()) return;
+                document.getElementById("gas-code-box").value = GOOGLE_APPS_SCRIPT_TEMPLATE;
+                document.getElementById("input-gas-url").value = getGasUrl();
+                updateSpreadsheetLinkUI(null, null);
                 openModal("modal-google-sync");
             });
+
             document.getElementById("btn-copy-gas").addEventListener("click", () => {
                 const box = document.getElementById("gas-code-box");
                 box.select();
-                document.execCommand("copy");
-                showToast("Kode Google Apps Script disalin ke clipboard!");
+                navigator.clipboard.writeText(box.value)
+                    .then(() => showToast("Kode Google Apps Script disalin!"))
+                    .catch(() => showToast("Silakan salin kode secara manual."));
             });
-            document.getElementById("btn-save-gas-url").addEventListener("click", async () => {
+
+            document.getElementById("btn-copy-family-link")?.addEventListener("click", copyFamilyShareLink);
+            document.getElementById("btn-copy-family-link-auth")?.addEventListener("click", copyFamilyShareLink);
+
+            document.getElementById("btn-save-gas-url").addEventListener("click", () => {
                 const url = document.getElementById("input-gas-url").value.trim();
-                setGasUrl(url);
+                localStorage.setItem(GAS_URL_KEY, url);
+                closeModal("modal-google-sync");
                 if (url) {
-                    const tree = getActiveTree();
-                    if (!tree.people || tree.people.length === 0) {
-                        await pullTreesFromGoogleSheets(false);
-                    } else {
-                        await syncTreeToGoogleSheets(false);
-                    }
+                    syncTreeToGoogleSheets();
+                    showToast("URL tersimpan! Menyinkronkan ke Google Sheets...");
                 } else {
-                    showToast("Koneksi Google Sheets dinonaktifkan.");
+                    updateSyncIndicator("offline");
+                    showToast("Sinkronisasi Google Sheets dinonaktifkan.");
                 }
             });
-            document.getElementById("btn-pull-gas").addEventListener("click", () => pullTreesFromGoogleSheets(false));
+
+            document.getElementById("btn-pull-gas").addEventListener("click", () => {
+                const url = document.getElementById("input-gas-url").value.trim();
+                if (url) localStorage.setItem(GAS_URL_KEY, url);
+                pullFromGoogleSheets(false);
+            });
 
             const exportBtn = document.getElementById("btn-export-menu");
             const exportDrop = document.getElementById("export-dropdown");
@@ -6052,25 +5832,26 @@
             });
             window.addEventListener("click", () => exportDrop.classList.add("hidden"));
 
-            document.getElementById("btn-export-png").addEventListener("click", exportChartAsPng);
-            document.getElementById("btn-export-csv").addEventListener("click", exportTreeAsCsv);
-            document.getElementById("btn-export-json").addEventListener("click", exportAllAsJson);
+            document.getElementById("btn-export-png").addEventListener("click", exportChartAsPNG);
+            document.getElementById("btn-export-csv").addEventListener("click", exportTreeAsCSV);
+            document.getElementById("btn-export-json").addEventListener("click", exportAllAsJSON);
+
             document.getElementById("input-import-json").addEventListener("change", (e) => {
                 if (!isSuperadmin()) return;
                 const file = e.target.files[0];
                 if (!file) return;
                 const reader = new FileReader();
-                reader.onload = () => {
+                reader.onload = (ev) => {
                     try {
-                        const imported = JSON.parse(reader.result);
-                        if (imported && Array.isArray(imported.trees) && imported.trees.length > 0) {
+                        const imported = JSON.parse(ev.target.result);
+                        if (imported && Array.isArray(imported.trees)) {
                             appState = imported;
                             saveState(true);
                             renderTree();
                             centerOnFocusedNode(true);
-                            showToast("Data cadangan JSON berhasil diimpor!");
+                            showToast("Data cadangan JSON berhasil dipulihkan!");
                         } else {
-                            showToast("Format file JSON tidak valid.");
+                            showToast("Format file JSON tidak sesuai.");
                         }
                     } catch (err) {
                         showToast("Gagal membaca file JSON.");
@@ -6080,7 +5861,28 @@
             });
         }
 
-        window.addEventListener("DOMContentLoaded", initApp);
+        // Start Application
+        (async function initApp() {
+            setupViewportControls();
+            setupPhotoViewerControls();
+            bindEvents();
+            syncDirectoryLocationByViewport();
+            if (window.innerWidth < 768) {
+                viewState.directoryOpen = false;
+                viewState.mobileSidebarOpen = false;
+                document.getElementById("directory-panel").classList.add("hidden");
+            }
+            renderTree();
+            centerOnFocusedNode(true);
+
+            if (getGasUrl()) {
+                updateSyncIndicator("syncing");
+                await pullFromGoogleSheets(true);
+                centerOnFocusedNode(false);
+            } else {
+                updateSyncIndicator("offline");
+            }
+        })();
     </script>
 </body>
 </html>
