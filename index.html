@@ -2988,49 +2988,69 @@
                     roleBadge.className = "inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-600 text-white";
                 }
                 if (userName) userName.textContent = authSession.name || "Anggota";
-                if (userDesc) userDesc.textContent = "Dapat memperbarui garis keturunan Anda (menunggu ACC Superadmin).";
+                if (userDesc) userDesc.textContent = "Anda dapat mengajukan pembaruan pada garis keturunan Anda.";
             }
             openModal("modal-auth");
         }
         function drawRoundRectCanvas(ctx, x, y, w, h, r) {
+            const radius = Math.min(r, w / 2, h / 2);
             ctx.beginPath();
-            ctx.moveTo(x + r, y);
-            ctx.lineTo(x + w - r, y);
-            ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-            ctx.lineTo(x + w, y + h - r);
-            ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-            ctx.lineTo(x + r, y + h);
-            ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-            ctx.lineTo(x, y + r);
-            ctx.quadraticCurveTo(x, y, x + r, y);
+            ctx.moveTo(x + radius, y);
+            ctx.arcTo(x + w, y, x + w, y + h, radius);
+            ctx.arcTo(x + w, y + h, x, y + h, radius);
+            ctx.arcTo(x, y + h, x, y, radius);
+            ctx.arcTo(x, y, x + w, y, radius);
             ctx.closePath();
         }
         function truncateCanvasText(ctx, text, maxWidth) {
-            if (!text) return "";
-            if (ctx.measureText(text).width <= maxWidth) return text;
-            let s = String(text);
-            while (s.length > 0 && ctx.measureText(s + "…").width > maxWidth) s = s.slice(0, -1);
-            return s + "…";
+            const str = String(text || "");
+            if (ctx.measureText(str).width <= maxWidth) return str;
+            let truncated = str;
+            while (truncated.length > 0 && ctx.measureText(truncated + "…").width > maxWidth) {
+                truncated = truncated.slice(0, -1);
+            }
+            return truncated + "…";
         }
-        function loadImageForCanvas(src) {
+        function loadImageForCanvas(src, timeoutMs = 4500) {
             return new Promise(resolve => {
                 if (!src) return resolve(null);
+                let settled = false;
+                const finish = (val) => { if (!settled) { settled = true; resolve(val); } };
+                const timer = setTimeout(() => finish(null), timeoutMs);
                 const img = new Image();
                 img.crossOrigin = "anonymous";
-                img.onload = () => resolve(img);
-                img.onerror = () => resolve(null);
+                img.onload = () => { clearTimeout(timer); finish(img); };
+                img.onerror = () => { clearTimeout(timer); finish(null); };
                 img.src = src;
             });
         }
+        const _canvasPhotoCache = new Map();
         async function fetchPhotoForCanvas(person) {
-            const fallback = await loadImageForCanvas(getAvatarFallback(person));
-            if (!person || !person.photo) return fallback;
-            const rawUrl = String(person.photo).trim();
-            if (rawUrl.startsWith("data:")) return (await loadImageForCanvas(rawUrl)) || fallback;
-            // Coba muat langsung via CORS
+            if (!person) return null;
+            const rawUrl = String(person.photo || "").trim();
+            const cacheKey = rawUrl || `fallback_${person.id}_${person.gender || "M"}_${(person.name || "")[0] || ""}`;
+            if (_canvasPhotoCache.has(cacheKey)) return _canvasPhotoCache.get(cacheKey);
+
+            if (!rawUrl) {
+                const fb = await loadImageForCanvas(getAvatarFallback(person), 1500);
+                if (fb) _canvasPhotoCache.set(cacheKey, fb);
+                return fb;
+            }
+            if (rawUrl.startsWith("data:")) {
+                const dataImg = await loadImageForCanvas(rawUrl, 2000);
+                const resImg = dataImg || await loadImageForCanvas(getAvatarFallback(person), 1500);
+                if (resImg) _canvasPhotoCache.set(cacheKey, resImg);
+                return resImg;
+            }
+
+            // Coba muat langsung via CORS terlebih dahulu
             const resolved = resolvePhotoUrl(rawUrl, person, "w200");
-            const directImg = await loadImageForCanvas(resolved);
-            if (directImg) return directImg;
+            const directImg = await loadImageForCanvas(resolved, 3500);
+            if (directImg) {
+                _canvasPhotoCache.set(cacheKey, directImg);
+                return directImg;
+            }
+
             // Fallback lewat Google Apps Script jika foto berasal dari Google Drive
             const gasUrl = getGasUrl();
             if (gasUrl && rawUrl.includes("drive.google.com")) {
@@ -3039,12 +3059,18 @@
                     try {
                         const res = await postToGasWebApp(gasUrl, { action: "get_photo_base64", fileId: idMatch[1] });
                         if (res && res.dataUrl) {
-                            const b64Img = await loadImageForCanvas(res.dataUrl);
-                            if (b64Img) return b64Img;
+                            const b64Img = await loadImageForCanvas(res.dataUrl, 2500);
+                            if (b64Img) {
+                                _canvasPhotoCache.set(cacheKey, b64Img);
+                                return b64Img;
+                            }
                         }
                     } catch (e) {}
                 }
             }
+
+            const fallback = await loadImageForCanvas(getAvatarFallback(person), 1500);
+            if (fallback) _canvasPhotoCache.set(cacheKey, fallback);
             return fallback;
         }
         async function exportChartAsPng() {
@@ -3078,17 +3104,21 @@
                 canvas.height = Math.round(contentH * dpr);
                 const ctx = canvas.getContext("2d");
                 ctx.scale(dpr, dpr);
-
-                // Latar putih bersih dengan titik grid halus
+                // Latar putih bersih dengan titik grid halus (menggunakan pattern agar jauh lebih cepat)
                 ctx.fillStyle = "#f8fafc";
                 ctx.fillRect(0, 0, contentW, contentH);
-                ctx.fillStyle = "#cbd5e1";
-                for (let gx = 10; gx < contentW; gx += 20) {
-                    for (let gy = 10; gy < contentH; gy += 20) {
-                        ctx.beginPath();
-                        ctx.arc(gx, gy, 0.8, 0, Math.PI * 2);
-                        ctx.fill();
-                    }
+                const dotTile = document.createElement("canvas");
+                dotTile.width = 20;
+                dotTile.height = 20;
+                const dtCtx = dotTile.getContext("2d");
+                dtCtx.fillStyle = "#cbd5e1";
+                dtCtx.beginPath();
+                dtCtx.arc(10, 10, 0.8, 0, Math.PI * 2);
+                dtCtx.fill();
+                const dotPattern = ctx.createPattern(dotTile, "repeat");
+                if (dotPattern) {
+                    ctx.fillStyle = dotPattern;
+                    ctx.fillRect(0, 0, contentW, contentH);
                 }
 
                 // Judul di bagian atas PNG
