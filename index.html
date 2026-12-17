@@ -3043,9 +3043,9 @@
                 return resImg;
             }
 
-            // Coba muat langsung via CORS terlebih dahulu
-            const resolved = resolvePhotoUrl(rawUrl, person, "w200");
-            const directImg = await loadImageForCanvas(resolved, 3500);
+            // Coba muat langsung via CORS terlebih dahulu (resolusi tinggi agar tetap detail saat diperbesar)
+            const resolved = resolvePhotoUrl(rawUrl, person, "w800");
+            const directImg = await loadImageForCanvas(resolved, 2500);
             if (directImg) {
                 _canvasPhotoCache.set(cacheKey, directImg);
                 return directImg;
@@ -3059,7 +3059,7 @@
                     try {
                         const res = await postToGasWebApp(gasUrl, { action: "get_photo_base64", fileId: idMatch[1] });
                         if (res && res.dataUrl) {
-                            const b64Img = await loadImageForCanvas(res.dataUrl, 2500);
+                            const b64Img = await loadImageForCanvas(res.dataUrl, 3000);
                             if (b64Img) {
                                 _canvasPhotoCache.set(cacheKey, b64Img);
                                 return b64Img;
@@ -3094,15 +3094,16 @@
                 const pad = 48;
                 const headerH = 122;
                 const contentW = Math.max(680, (maxX - minX) + pad * 2);
-                const contentH = Math.max(360, (maxY - minY) + pad * 2 + headerH);
-
-                // Skala HD 2x (dibatasi agar tidak melebihi batas memori kanvas browser)
-                const maxSide = 7000;
-                const dpr = Math.min(2, maxSide / Math.max(contentW, contentH));
+                const contentH = Math.max(420, (maxY - minY) + pad * 2 + headerH);
+                // Skala HD 3x (dibatasi agar tetap aman di memori kanvas browser)
+                const maxSide = 9600;
+                const dpr = Math.min(3, maxSide / Math.max(contentW, contentH));
                 const canvas = document.createElement("canvas");
                 canvas.width = Math.round(contentW * dpr);
                 canvas.height = Math.round(contentH * dpr);
                 const ctx = canvas.getContext("2d");
+                ctx.imageSmoothingEnabled = true;
+                ctx.imageSmoothingQuality = "high";
                 ctx.scale(dpr, dpr);
                 // Latar putih bersih dengan titik grid halus (menggunakan pattern agar jauh lebih cepat)
                 ctx.fillStyle = "#f8fafc";
@@ -3295,22 +3296,40 @@
                     drawRoundRectCanvas(ctx, x, y, CARD_W, CARD_H, 12);
                     ctx.fillStyle = theme.cardFill || "#ffffff";
                     ctx.fill();
-                    ctx.lineWidth = 2;
+                    ctx.lineWidth = cat === "focus" ? 2.5 : 2;
                     ctx.strokeStyle = theme.cardStroke || "#64748b";
-                    if (isPending) ctx.setLineDash([5, 3]);
+                    if (isPending) ctx.setLineDash([4, 3]);
                     ctx.stroke();
                     ctx.setLineDash([]);
 
-                    // Avatar lingkaran
-                    const avR = 20, avCx = x + 30, avCy = y + CARD_H / 2;
+                    // Avatar foto profil bulat
+                    const avR = 20;
+                    const avCx = x + 30;
+                    const avCy = y + CARD_H / 2;
                     ctx.save();
                     ctx.beginPath();
                     ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
                     ctx.closePath();
-                    ctx.fillStyle = "#ffffff";
-                    ctx.fill();
                     ctx.clip();
-                    if (avatarImages[i]) ctx.drawImage(avatarImages[i], avCx - avR, avCy - avR, avR * 2, avR * 2);
+                    ctx.fillStyle = "#ffffff";
+                    ctx.fillRect(avCx - avR, avCy - avR, avR * 2, avR * 2);
+                    if (avatarImages[i]) {
+                        ctx.imageSmoothingEnabled = true;
+                        ctx.imageSmoothingQuality = "high";
+                        const img = avatarImages[i];
+                        const imgW = img.naturalWidth || img.width || 1;
+                        const imgH = img.naturalHeight || img.height || 1;
+                        const imgRatio = imgW / imgH;
+                        let drawW = avR * 2, drawH = avR * 2, drawX = avCx - avR, drawY = avCy - avR;
+                        if (imgRatio > 1) {
+                            drawW = drawH * imgRatio;
+                            drawX = avCx - drawW / 2;
+                        } else if (imgRatio < 1) {
+                            drawH = drawW / imgRatio;
+                            drawY = avCy - drawH / 2;
+                        }
+                        ctx.drawImage(img, drawX, drawY, drawW, drawH);
+                    }
                     ctx.restore();
                     ctx.beginPath();
                     ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
@@ -3373,15 +3392,41 @@
                     ctx.restore();
                 });
 
-                // Unduh file PNG otomatis
-                const dataUrl = canvas.toDataURL("image/png");
-                const link = document.createElement("a");
+                // Unduh file PNG otomatis menggunakan toBlob (lebih cepat & hemat memori untuk HD)
                 const safeName = (tree.name || "silsilah").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-                link.download = `silsilah-${safeName}.png`;
-                link.href = dataUrl;
-                document.body.appendChild(link);
-                link.click();
-                document.body.removeChild(link);
+                const fileName = `silsilah-${safeName}.png`;
+                await new Promise((resolve) => {
+                    if (canvas.toBlob) {
+                        canvas.toBlob((blob) => {
+                            if (blob) {
+                                const blobUrl = URL.createObjectURL(blob);
+                                const link = document.createElement("a");
+                                link.download = fileName;
+                                link.href = blobUrl;
+                                document.body.appendChild(link);
+                                link.click();
+                                document.body.removeChild(link);
+                                setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+                            } else {
+                                const link = document.createElement("a");
+                                link.download = fileName;
+                                link.href = canvas.toDataURL("image/png");
+                                document.body.appendChild(link);
+                                link.click();
+                                document.body.removeChild(link);
+                            }
+                            resolve();
+                        }, "image/png");
+                    } else {
+                        const link = document.createElement("a");
+                        link.download = fileName;
+                        link.href = canvas.toDataURL("image/png");
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        resolve();
+                    }
+                });
                 showToast("Gambar PNG HD berhasil diunduh!");
             } catch (err) {
                 console.error("Export PNG error:", err);
