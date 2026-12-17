@@ -3735,6 +3735,150 @@
             openModal("modal-reorder");
         }
 
+        function openReviewPendingModal() {
+            if (!isSuperadmin()) return showToast("Hanya Superadmin yang dapat meninjau pengajuan.");
+            renderPendingApprovalsList();
+            openModal("modal-review-pending");
+        }
+
+        function renderPendingApprovalsList() {
+            const listEl = document.getElementById("pending-approvals-list");
+            if (!listEl) return;
+            const pending = appState.pendingRequests || [];
+            if (pending.length === 0) {
+                listEl.innerHTML = `<div class="p-6 text-center text-slate-400">Tidak ada pengajuan perubahan yang menunggu peninjauan.</div>`;
+                return;
+            }
+            const actionLabels = {
+                add_new_relative: "Tambah Kerabat",
+                link_existing: "Tautkan Relasi",
+                edit_person: "Edit Profil",
+                delete_person: "Hapus Anggota",
+                reorder_siblings: "Urutkan Saudara"
+            };
+            listEl.innerHTML = "";
+            pending.forEach(req => {
+                const card = document.createElement("div");
+                card.className = "p-3 rounded-xl border border-amber-200 bg-amber-50/60 space-y-2";
+                const actionText = actionLabels[req.actionType] || req.actionType || "Perubahan";
+                const d = req.data || {};
+                let detailHtml = "";
+                if (req.actionType === "add_new_relative" && d.newPerson) {
+                    const p = d.newPerson;
+                    detailHtml = `<div class="text-[11px] text-slate-600 bg-white/80 rounded-lg p-2 border border-amber-100">
+                        <div><strong>Nama:</strong> ${escapeHtml(p.name)} (${p.gender === "F" ? "Perempuan" : "Laki-laki"})</div>
+                        ${p.birth ? `<div><strong>Lahir:</strong> ${escapeHtml(p.birth)}</div>` : ""}
+                        ${p.location ? `<div><strong>Domisili:</strong> ${escapeHtml(p.location)}</div>` : ""}
+                    </div>`;
+                } else if (req.actionType === "edit_person" && d.updatedFields) {
+                    const u = d.updatedFields;
+                    detailHtml = `<div class="text-[11px] text-slate-600 bg-white/80 rounded-lg p-2 border border-amber-100">
+                        <div><strong>Nama:</strong> ${escapeHtml(u.name || "-")}</div>
+                        ${u.birth ? `<div><strong>Lahir:</strong> ${escapeHtml(u.birth)}</div>` : ""}
+                        ${u.status ? `<div><strong>Status:</strong> ${u.status === "deceased" ? "Wafat (ALM)" : "Masih Hidup"}</div>` : ""}
+                        ${u.location ? `<div><strong>Domisili:</strong> ${escapeHtml(u.location)}</div>` : ""}
+                    </div>`;
+                }
+                card.innerHTML = `
+                    <div class="flex items-start justify-between gap-2">
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[9.5px] font-bold uppercase">${escapeHtml(actionText)}</span>
+                                <span class="text-[10.5px] font-semibold text-slate-500 truncate">${escapeHtml(req.treeName || "-")}</span>
+                            </div>
+                            <div class="font-bold text-xs text-slate-900 mt-1">${escapeHtml(req.summary || "Perubahan data")}</div>
+                            <div class="text-[10.5px] text-slate-500 mt-0.5">Oleh <strong>${escapeHtml(req.requesterName || "Anggota")}</strong> • ${escapeHtml(req.createdAt || "")}</div>
+                        </div>
+                    </div>
+                    ${detailHtml}
+                    <div class="flex items-center justify-end gap-2 pt-1">
+                        <button type="button" class="btn-reject-req px-3 py-1.5 rounded-lg bg-white hover:bg-red-50 text-red-700 border border-red-200 font-bold text-[11px] transition">✕ Tolak</button>
+                        <button type="button" class="btn-approve-req px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shadow-xs transition">✓ Setujui & Tampilkan</button>
+                    </div>
+                `;
+                card.querySelector(".btn-approve-req")?.addEventListener("click", () => approvePendingRequest(req.id));
+                card.querySelector(".btn-reject-req")?.addEventListener("click", () => rejectPendingRequest(req.id));
+                listEl.appendChild(card);
+            });
+        }
+
+        async function approvePendingRequest(reqId) {
+            const idx = (appState.pendingRequests || []).findIndex(r => r.id === reqId);
+            if (idx === -1) return;
+            const req = appState.pendingRequests[idx];
+            const tree = appState.trees.find(t => t.id === req.treeId || t.name === req.treeName) || getActiveTree();
+            const d = req.data || {};
+
+            if (req.actionType === "add_new_relative" && d.newPerson) {
+                const focused = getPerson(d.targetId, tree);
+                if (focused && !tree.people.some(p => p.id === d.newPerson.id)) {
+                    const personCopy = { ...d.newPerson, spouses: Array.isArray(d.newPerson.spouses) ? d.newPerson.spouses.map(s => ({ ...s })) : [] };
+                    tree.people.push(personCopy);
+                    applyRelationToTarget(focused, personCopy, d.relType, d.opts || {}, tree);
+                }
+            } else if (req.actionType === "link_existing") {
+                const focused = getPerson(d.targetId, tree);
+                const existing = getPerson(d.existingId, tree);
+                if (focused && existing) {
+                    applyRelationToTarget(focused, existing, d.relType, d.opts || {}, tree);
+                }
+            } else if (req.actionType === "edit_person" && d.personId && d.updatedFields) {
+                const person = getPerson(d.personId, tree);
+                if (person) {
+                    Object.assign(person, d.updatedFields);
+                    (d.spouseStatuses || []).forEach(({ spId, status }) => {
+                        const mySp = (person.spouses || []).find(s => s.id === spId);
+                        if (mySp) mySp.status = status;
+                        const spObj = getPerson(spId, tree);
+                        if (spObj && spObj.spouses) {
+                            const theirSp = spObj.spouses.find(s => s.id === person.id);
+                            if (theirSp) theirSp.status = status;
+                        }
+                    });
+                }
+            } else if (req.actionType === "delete_person" && d.personId) {
+                const delId = d.personId;
+                tree.people.forEach(p => {
+                    if (p.fatherId === delId) p.fatherId = null;
+                    if (p.motherId === delId) p.motherId = null;
+                    if (p.spouses) p.spouses = p.spouses.filter(s => s.id !== delId);
+                });
+                tree.people = tree.people.filter(p => p.id !== delId);
+                if (tree.focusedId === delId) tree.focusedId = tree.people.length ? tree.people[0].id : null;
+            } else if (req.actionType === "reorder_siblings" && Array.isArray(d.orders)) {
+                d.orders.forEach(o => {
+                    const p = getPerson(o.id, tree);
+                    if (p) p.order = o.order;
+                });
+            }
+
+            appState.pendingRequests.splice(idx, 1);
+            saveState(true);
+            renderPendingApprovalsList();
+            renderTree();
+
+            const gasUrl = getGasUrl();
+            if (gasUrl) {
+                try { await postToGasWebApp(gasUrl, { action: "resolve_pending", requestId: reqId, decision: "approved" }); } catch (e) {}
+            }
+            showToast("Pengajuan disetujui & diterapkan ke bagan!");
+        }
+
+        async function rejectPendingRequest(reqId) {
+            const idx = (appState.pendingRequests || []).findIndex(r => r.id === reqId);
+            if (idx === -1) return;
+            appState.pendingRequests.splice(idx, 1);
+            saveState(false);
+            renderPendingApprovalsList();
+            renderTree();
+
+            const gasUrl = getGasUrl();
+            if (gasUrl) {
+                try { await postToGasWebApp(gasUrl, { action: "resolve_pending", requestId: reqId, decision: "rejected" }); } catch (e) {}
+            }
+            showToast("Pengajuan ditolak dan dihapus dari antrean.");
+        }
+
         // ==========================================
         // 8. INIT & EVENT LISTENERS
         // ==========================================
@@ -3765,6 +3909,7 @@
                 showToast("Kode akses tidak ditemukan.");
             });
             document.getElementById("btn-logout-auth").addEventListener("click", () => { authSession = { role: "guest", name: "Pengunjung" }; saveAuthSession(); closeModal("modal-auth"); renderTree(); showToast("Keluar dari sesi edit."); });
+            document.getElementById("btn-open-review")?.addEventListener("click", openReviewPendingModal);
             document.getElementById("btn-google-sync").addEventListener("click", () => { if (isSuperadmin()) openModal("modal-google-sync"); });
             document.getElementById("btn-save-gas-url").addEventListener("click", async () => { setGasUrl(document.getElementById("input-gas-url").value.trim()); await pullTreesFromGoogleSheets(false); });
             document.getElementById("btn-pull-gas").addEventListener("click", () => pullTreesFromGoogleSheets(false));
