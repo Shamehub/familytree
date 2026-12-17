@@ -1736,6 +1736,23 @@
                             categoryMap.set(sp.id, "inlaw");
                         }
                     });
+                    // Tandai pasangan dari Cucu & Cicit sebagai Menantu/Ipar (biru muda)
+                    people.filter(gc => gc.fatherId === ch.id || gc.motherId === ch.id).forEach(gc => {
+                        (gc.spouses || []).forEach(sp => {
+                            if (sp && sp.id && !categoryMap.has(sp.id)) {
+                                inLawIds.add(sp.id);
+                                categoryMap.set(sp.id, "inlaw");
+                            }
+                        });
+                        people.filter(ggc => ggc.fatherId === gc.id || ggc.motherId === gc.id).forEach(ggc => {
+                            (ggc.spouses || []).forEach(sp => {
+                                if (sp && sp.id && !categoryMap.has(sp.id)) {
+                                    inLawIds.add(sp.id);
+                                    categoryMap.set(sp.id, "inlaw");
+                                }
+                            });
+                        });
+                    });
                 });
 
                 (focused.spouses || []).forEach(spRef => {
@@ -1874,6 +1891,9 @@
                 const relToSp = findBloodRelation(focused.id, spRef.id);
                 if (relToSp) {
                     if (relToSp.up === 0 && relToSp.down === 1) return "Menantu";
+                    if (relToSp.up === 0 && relToSp.down === 2) return "Cucu Menantu";
+                    if (relToSp.up === 0 && relToSp.down === 3) return "Cicit Menantu";
+                    if (relToSp.up === 0 && relToSp.down >= 4) return `Keturunan Menantu`;
                     if (relToSp.up === 1 && relToSp.down === 1) return "Ipar";
                     if (relToSp.up === 2 && relToSp.down === 1) return isFemale ? "Bibi" : "Paman";
                     return "Kerabat Ipar";
