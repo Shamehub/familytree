@@ -3092,9 +3092,9 @@
                 });
 
                 const pad = 48;
-                const headerH = 54;
-                const contentW = Math.max(400, (maxX - minX) + pad * 2);
-                const contentH = Math.max(300, (maxY - minY) + pad * 2 + headerH);
+                const headerH = 122;
+                const contentW = Math.max(680, (maxX - minX) + pad * 2);
+                const contentH = Math.max(360, (maxY - minY) + pad * 2 + headerH);
 
                 // Skala HD 2x (dibatasi agar tidak melebihi batas memori kanvas browser)
                 const maxSide = 7000;
@@ -3130,6 +3130,44 @@
                 ctx.fillStyle = "#64748b";
                 ctx.font = "500 11px Poppins, Inter, sans-serif";
                 ctx.fillText(`${nodes.length} Anggota Tampil • Diekspor ${new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric" }).format(new Date())}`, contentW / 2, 46);
+
+                // Baris statistik hubungan keluarga (presisi & serasi dengan tampilan aplikasi)
+                const stats = focused ? computeKinshipStats(focused.id) : { anak: 0, cucu: 0, cicit: 0, pamanBibi: 0, saudara: 0, keponakan: 0, sepupu: 0 };
+                const statItems = [
+                    { label: "Anak", value: stats.anak, color: "#dc2626" },
+                    { label: "Cucu", value: stats.cucu, color: "#dc2626" },
+                    { label: "Cicit", value: stats.cicit, color: "#dc2626" },
+                    { label: "Paman/Bibi", value: stats.pamanBibi, color: "#0f766e" },
+                    { label: "Saudara", value: stats.saudara, color: "#db2777" },
+                    { label: "Keponakan", value: stats.keponakan, color: "#92400e" },
+                    { label: "Sepupu", value: stats.sepupu, color: "#ea580c" }
+                ];
+                const statsBarW = Math.min(contentW - pad * 2, 680);
+                const statsGap = 8;
+                const statBoxW = (statsBarW - statsGap * (statItems.length - 1)) / statItems.length;
+                const statBoxH = 44;
+                const statsStartX = (contentW - statsBarW) / 2;
+                const statsStartY = 64;
+
+                statItems.forEach((item, idx) => {
+                    const sx = statsStartX + idx * (statBoxW + statsGap);
+                    drawRoundRectCanvas(ctx, sx, statsStartY, statBoxW, statBoxH, 8);
+                    ctx.fillStyle = "#ffffff";
+                    ctx.fill();
+                    ctx.lineWidth = 1;
+                    ctx.strokeStyle = "#cbd5e1";
+                    ctx.stroke();
+
+                    ctx.fillStyle = item.color;
+                    ctx.font = "800 15px Inter, sans-serif";
+                    ctx.textAlign = "center";
+                    ctx.textBaseline = "middle";
+                    ctx.fillText(String(item.value), sx + statBoxW / 2, statsStartY + 16);
+
+                    ctx.fillStyle = "#64748b";
+                    ctx.font = "600 9.5px Inter, sans-serif";
+                    ctx.fillText(item.label, sx + statBoxW / 2, statsStartY + 32);
+                });
 
                 const offX = pad - minX;
                 const offY = pad + headerH - minY;
@@ -4014,8 +4052,54 @@
                     if (d) { d.checked = e.target.checked; d.dispatchEvent(new Event("change")); }
                 });
             });
+
+            // Hubungkan seluruh checkbox filter desktop & sinkronkan kembali ke mobile
+            const filterCheckboxBindings = [
+                ["toggle-spouses", "showSpouses"],
+                ["toggle-father", "showFather"],
+                ["toggle-mother", "showMother"],
+                ["toggle-children", "showChildren"],
+                ["toggle-grandchildren", "showGrandchildren"],
+                ["toggle-greatgrandchildren", "showGreatGrandchildren"],
+                ["toggle-siblings", "showSiblings"],
+                ["toggle-uncles", "showUncles"],
+                ["toggle-aunts", "showAunts"],
+                ["toggle-cousins", "showCousins"],
+                ["toggle-cousin-grandchildren", "showCousinGrandchildren"],
+                ["toggle-inlaws", "showInlaws"],
+                ["toggle-step", "showStep"],
+                ["toggle-details", "showDetails"]
+            ];
+            filterCheckboxBindings.forEach(([elId, stateKey]) => {
+                const el = document.getElementById(elId);
+                if (!el) return;
+                el.addEventListener("change", e => {
+                    viewState[stateKey] = e.target.checked;
+                    const mobileTwin = document.querySelector(`.mobile-sync-check[data-sync-toggle="${elId}"]`);
+                    if (mobileTwin && mobileTwin.checked !== e.target.checked) mobileTwin.checked = e.target.checked;
+                    renderTree();
+                });
+            });
+
             ["filter-ancestors", "mobile-filter-ancestors"].forEach(id => {
-                document.getElementById(id)?.addEventListener("change", e => { viewState.ancestorDepth = parseInt(e.target.value, 10); renderTree(); });
+                document.getElementById(id)?.addEventListener("change", e => {
+                    viewState.ancestorDepth = parseInt(e.target.value, 10);
+                    ["filter-ancestors", "mobile-filter-ancestors"].forEach(otherId => {
+                        const otherEl = document.getElementById(otherId);
+                        if (otherEl && otherEl.value !== e.target.value) otherEl.value = e.target.value;
+                    });
+                    renderTree();
+                });
+            });
+            ["filter-descendants", "mobile-filter-descendants"].forEach(id => {
+                document.getElementById(id)?.addEventListener("change", e => {
+                    viewState.descendantDepth = parseInt(e.target.value, 10);
+                    ["filter-descendants", "mobile-filter-descendants"].forEach(otherId => {
+                        const otherEl = document.getElementById(otherId);
+                        if (otherEl && otherEl.value !== e.target.value) otherEl.value = e.target.value;
+                    });
+                    renderTree();
+                });
             });
             ["filter-descendants", "mobile-filter-descendants"].forEach(id => {
                 document.getElementById(id)?.addEventListener("change", e => { viewState.descendantDepth = parseInt(e.target.value, 10); renderTree(); });
