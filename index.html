@@ -2923,7 +2923,334 @@
             else if (isMem) { document.getElementById("session-user-name").textContent = authSession.name || "Anggota"; }
             openModal("modal-auth");
         }
-        function exportChartAsPng() { showToast("Gunakan tombol Ekspor CSV/JSON atau screenshot bagan."); }
+        function drawRoundRectCanvas(ctx, x, y, w, h, r) {
+            ctx.beginPath();
+            ctx.moveTo(x + r, y);
+            ctx.lineTo(x + w - r, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+            ctx.lineTo(x + w, y + h - r);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+            ctx.lineTo(x + r, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+            ctx.lineTo(x, y + r);
+            ctx.quadraticCurveTo(x, y, x + r, y);
+            ctx.closePath();
+        }
+        function truncateCanvasText(ctx, text, maxWidth) {
+            if (!text) return "";
+            if (ctx.measureText(text).width <= maxWidth) return text;
+            let s = String(text);
+            while (s.length > 0 && ctx.measureText(s + "…").width > maxWidth) s = s.slice(0, -1);
+            return s + "…";
+        }
+        function loadImageForCanvas(src) {
+            return new Promise(resolve => {
+                if (!src) return resolve(null);
+                const img = new Image();
+                img.crossOrigin = "anonymous";
+                img.onload = () => resolve(img);
+                img.onerror = () => resolve(null);
+                img.src = src;
+            });
+        }
+        async function fetchPhotoForCanvas(person) {
+            const fallback = await loadImageForCanvas(getAvatarFallback(person));
+            if (!person || !person.photo) return fallback;
+            const rawUrl = String(person.photo).trim();
+            if (rawUrl.startsWith("data:")) return (await loadImageForCanvas(rawUrl)) || fallback;
+            // Coba muat langsung via CORS
+            const resolved = resolvePhotoUrl(rawUrl, person, "w200");
+            const directImg = await loadImageForCanvas(resolved);
+            if (directImg) return directImg;
+            // Fallback lewat Google Apps Script jika foto berasal dari Google Drive
+            const gasUrl = getGasUrl();
+            if (gasUrl && rawUrl.includes("drive.google.com")) {
+                const idMatch = rawUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/) || rawUrl.match(/\/d\/([a-zA-Z0-9_-]+)/);
+                if (idMatch && idMatch[1]) {
+                    try {
+                        const res = await postToGasWebApp(gasUrl, { action: "get_photo_base64", fileId: idMatch[1] });
+                        if (res && res.dataUrl) {
+                            const b64Img = await loadImageForCanvas(res.dataUrl);
+                            if (b64Img) return b64Img;
+                        }
+                    } catch (e) {}
+                }
+            }
+            return fallback;
+        }
+        async function exportChartAsPng() {
+            if (!currentTreeLayoutContext || !currentTreeLayoutContext.visibleNodes || currentTreeLayoutContext.visibleNodes.size === 0) {
+                return showToast("Belum ada bagan silsilah untuk diekspor.");
+            }
+            showToast("Menyiapkan gambar PNG HD, mohon tunggu...");
+            try {
+                const { visibleNodes, focused, categoryMap, pendingPersonIds } = currentTreeLayoutContext;
+                const tree = getActiveTree();
+                const nodes = Array.from(visibleNodes.values());
+
+                let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+                nodes.forEach(n => {
+                    if (n.x < minX) minX = n.x;
+                    if (n.y < minY) minY = n.y;
+                    if (n.x + CARD_W > maxX) maxX = n.x + CARD_W;
+                    if (n.y + CARD_H > maxY) maxY = n.y + CARD_H;
+                });
+
+                const pad = 48;
+                const headerH = 54;
+                const contentW = Math.max(400, (maxX - minX) + pad * 2);
+                const contentH = Math.max(300, (maxY - minY) + pad * 2 + headerH);
+
+                // Skala HD 2x (dibatasi agar tidak melebihi batas memori kanvas browser)
+                const maxSide = 7000;
+                const dpr = Math.min(2, maxSide / Math.max(contentW, contentH));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.round(contentW * dpr);
+                canvas.height = Math.round(contentH * dpr);
+                const ctx = canvas.getContext("2d");
+                ctx.scale(dpr, dpr);
+
+                // Latar putih bersih dengan titik grid halus
+                ctx.fillStyle = "#f8fafc";
+                ctx.fillRect(0, 0, contentW, contentH);
+                ctx.fillStyle = "#cbd5e1";
+                for (let gx = 10; gx < contentW; gx += 20) {
+                    for (let gy = 10; gy < contentH; gy += 20) {
+                        ctx.beginPath();
+                        ctx.arc(gx, gy, 0.8, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                }
+
+                // Judul di bagian atas PNG
+                ctx.fillStyle = "#0f172a";
+                ctx.font = "700 18px Poppins, Inter, sans-serif";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "middle";
+                ctx.fillText(`SILSILAH ${tree.name.toUpperCase()}`, contentW / 2, 26);
+                ctx.fillStyle = "#64748b";
+                ctx.font = "500 11px Poppins, Inter, sans-serif";
+                ctx.fillText(`${nodes.length} Anggota Tampil • Diekspor ${new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "long", year: "numeric" }).format(new Date())}`, contentW / 2, 46);
+
+                const offX = pad - minX;
+                const offY = pad + headerH - minY;
+
+                // 1. Gambar garis pasangan
+                const drawnSpousePairs = new Set();
+                nodes.forEach(node => {
+                    (node.person.spouses || []).forEach(sp => {
+                        const spNode = visibleNodes.get(sp.id);
+                        if (!spNode) return;
+                        const pairKey = [node.person.id, sp.id].sort().join("_");
+                        if (drawnSpousePairs.has(pairKey)) return;
+                        drawnSpousePairs.add(pairKey);
+
+                        const leftNode = node.x <= spNode.x ? node : spNode;
+                        const rightNode = node.x <= spNode.x ? spNode : node;
+                        const x1 = leftNode.x + CARD_W + offX, y1 = leftNode.y + CARD_H / 2 + offY;
+                        const x2 = rightNode.x + offX, y2 = rightNode.y + CARD_H / 2 + offY;
+                        const cL = categoryMap.get(leftNode.person.id), cR = categoryMap.get(rightNode.person.id);
+                        const bothBlood = (cL === "bloodline" || cL === "focus") && (cR === "bloodline" || cR === "focus");
+                        const lineColor = sp.status === "divorced" ? "#94a3b8" : (bothBlood ? "#dc2626" : ((cL === "focus" || cR === "focus") ? "#2563eb" : "#38bdf8"));
+
+                        ctx.save();
+                        ctx.strokeStyle = lineColor;
+                        ctx.lineWidth = bothBlood ? 3 : 2.4;
+                        if (sp.status === "divorced") ctx.setLineDash([4, 4]);
+                        ctx.beginPath();
+                        ctx.moveTo(x1, y1);
+                        ctx.lineTo(x2, y2);
+                        ctx.stroke();
+                        ctx.restore();
+
+                        // Ikon hati di tengah garis pasangan
+                        const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, 9.5, 0, Math.PI * 2);
+                        ctx.fillStyle = "#ffffff";
+                        ctx.fill();
+                        ctx.lineWidth = 1.6;
+                        ctx.strokeStyle = sp.status === "divorced" ? "#94a3b8" : lineColor;
+                        ctx.stroke();
+                        ctx.fillStyle = sp.status === "divorced" ? "#94a3b8" : "#e11d48";
+                        ctx.font = "11px sans-serif";
+                        ctx.textAlign = "center";
+                        ctx.textBaseline = "middle";
+                        ctx.fillText("♥", cx, cy + 0.5);
+                    });
+                });
+
+                // 2. Gambar garis hubungan orang tua → anak
+                const familyBranches = new Map();
+                nodes.forEach(node => {
+                    const fNode = visibleNodes.get(node.person.fatherId);
+                    const mNode = visibleNodes.get(node.person.motherId);
+                    if (!fNode && !mNode) return;
+                    const key = `${fNode ? fNode.person.id : ""}|${mNode ? mNode.person.id : ""}`;
+                    if (!familyBranches.has(key)) familyBranches.set(key, { fNode, mNode, children: [] });
+                    familyBranches.get(key).children.push(node);
+                });
+                Array.from(familyBranches.values()).forEach((br, idx) => {
+                    let ax = 0, ay = 0;
+                    if (br.fNode && br.mNode) {
+                        const l = br.fNode.x <= br.mNode.x ? br.fNode : br.mNode;
+                        const r = br.fNode.x <= br.mNode.x ? br.mNode : br.fNode;
+                        ax = (l.x + CARD_W + r.x) / 2 + offX;
+                        ay = (l.y + r.y + CARD_H) / 2 + offY;
+                    } else {
+                        const s = br.fNode || br.mNode;
+                        ax = s.x + CARD_W / 2 + offX;
+                        ay = s.y + CARD_H + offY;
+                    }
+                    const trunkColor = getKinshipColorTheme(categoryMap.get(br.children[0].person.id) || "other").lineColor;
+                    const busY = Math.max(ay + 18, Math.min(...br.children.map(c => c.y + offY)) - V_GAP / 2 + ((idx % 3) - 1) * 4);
+                    const centers = br.children.map(c => ({ node: c, cx: c.x + CARD_W / 2 + offX, topY: c.y + offY })).sort((a, b) => a.cx - b.cx);
+
+                    ctx.strokeStyle = trunkColor;
+                    ctx.lineWidth = 2.6;
+                    ctx.lineCap = "round";
+                    ctx.beginPath();
+                    ctx.moveTo(ax, ay);
+                    ctx.lineTo(ax, busY);
+                    ctx.stroke();
+
+                    const minBX = Math.min(ax, centers[0].cx), maxBX = Math.max(ax, centers[centers.length - 1].cx);
+                    if (maxBX - minBX > 0.5) {
+                        ctx.beginPath();
+                        ctx.moveTo(minBX, busY);
+                        ctx.lineTo(maxBX, busY);
+                        ctx.stroke();
+                    }
+
+                    centers.forEach(({ node: ch, cx, topY }) => {
+                        const dc = getKinshipColorTheme(categoryMap.get(ch.person.id) || "other").lineColor;
+                        ctx.strokeStyle = dc;
+                        ctx.lineWidth = 2.6;
+                        ctx.beginPath();
+                        ctx.moveTo(cx, busY);
+                        ctx.lineTo(cx, topY);
+                        ctx.stroke();
+                        if (centers.length > 1) {
+                            ctx.fillStyle = dc;
+                            ctx.beginPath();
+                            ctx.arc(cx, busY, 2.8, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    });
+                });
+
+                // 3. Muat seluruh foto profil secara paralel
+                const avatarImages = await Promise.all(nodes.map(n => fetchPhotoForCanvas(n.person)));
+
+                // 4. Gambar setiap kartu anggota
+                nodes.forEach((node, i) => {
+                    const p = node.person;
+                    const x = node.x + offX, y = node.y + offY;
+                    const cat = categoryMap.get(p.id) || "other";
+                    const theme = getKinshipColorTheme(cat);
+                    const isPending = pendingPersonIds.has(p.id);
+                    const isDeceased = p.status === "deceased";
+
+                    ctx.save();
+                    if (isPending) ctx.globalAlpha = 0.6;
+
+                    // Kartu
+                    drawRoundRectCanvas(ctx, x, y, CARD_W, CARD_H, 12);
+                    ctx.fillStyle = theme.cardFill || "#ffffff";
+                    ctx.fill();
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = theme.cardStroke || "#64748b";
+                    if (isPending) ctx.setLineDash([5, 3]);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+
+                    // Avatar lingkaran
+                    const avR = 20, avCx = x + 30, avCy = y + CARD_H / 2;
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
+                    ctx.closePath();
+                    ctx.fillStyle = "#ffffff";
+                    ctx.fill();
+                    ctx.clip();
+                    if (avatarImages[i]) ctx.drawImage(avatarImages[i], avCx - avR, avCy - avR, avR * 2, avR * 2);
+                    ctx.restore();
+                    ctx.beginPath();
+                    ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = theme.cardStroke || "#64748b";
+                    ctx.stroke();
+
+                    // Area teks
+                    const tx = x + 58;
+                    const maxTW = CARD_W - 68;
+                    ctx.textAlign = "left";
+                    ctx.textBaseline = "middle";
+
+                    // Badge hubungan & ALM
+                    const label = getKinshipRelationLabel(focused.id, p.id, tree) || "";
+                    let bx = tx;
+                    const by = y + 18;
+                    if (label) {
+                        ctx.font = "700 8px Inter, sans-serif";
+                        const bw = Math.min(maxTW - (isDeceased ? 28 : 0), ctx.measureText(label.toUpperCase()).width + 8);
+                        drawRoundRectCanvas(ctx, bx, by - 6, bw, 12, 3);
+                        ctx.fillStyle = theme.badgeFill || "#475569";
+                        ctx.fill();
+                        ctx.fillStyle = cat === "grandnephew" ? "#0f172a" : "#ffffff";
+                        ctx.fillText(truncateCanvasText(ctx, label.toUpperCase(), bw - 6), bx + 4, by + 0.5);
+                        bx += bw + 4;
+                    }
+                    if (isDeceased) {
+                        ctx.font = "700 7.5px Inter, sans-serif";
+                        const aw = ctx.measureText("ALM").width + 8;
+                        drawRoundRectCanvas(ctx, bx, by - 6, aw, 12, 3);
+                        ctx.fillStyle = "#334155";
+                        ctx.fill();
+                        ctx.fillStyle = "#ffffff";
+                        ctx.fillText("ALM", bx + 4, by + 0.5);
+                    }
+
+                    // Nama
+                    ctx.fillStyle = "#0f172a";
+                    ctx.font = "700 11.5px Inter, sans-serif";
+                    ctx.fillText(truncateCanvasText(ctx, p.name, maxTW), tx, y + 38);
+
+                    // Usia / Tahun / Gender
+                    let curTextY = y + 54;
+                    if (viewState.showDetails) {
+                        const ageTxt = calculateAgeText(p) || (p.gender === "F" ? "Perempuan" : "Laki-laki");
+                        ctx.fillStyle = isDeceased ? "#334155" : "#475569";
+                        ctx.font = (isDeceased ? "600 " : "400 ") + "9.5px Inter, sans-serif";
+                        ctx.fillText(truncateCanvasText(ctx, ageTxt, maxTW), tx, curTextY);
+                        curTextY += 14;
+                    }
+
+                    // Domisili / Lokasi
+                    if (p.location) {
+                        ctx.fillStyle = "#475569";
+                        ctx.font = "500 8.5px Inter, sans-serif";
+                        ctx.fillText(truncateCanvasText(ctx, "📍 " + p.location, maxTW), tx, curTextY);
+                    }
+
+                    ctx.restore();
+                });
+
+                // Unduh file PNG otomatis
+                const dataUrl = canvas.toDataURL("image/png");
+                const link = document.createElement("a");
+                const safeName = (tree.name || "silsilah").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+                link.download = `silsilah-${safeName}.png`;
+                link.href = dataUrl;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                showToast("Gambar PNG HD berhasil diunduh!");
+            } catch (err) {
+                console.error("Export PNG error:", err);
+                showToast("Gagal mengekspor PNG: " + (err && err.message ? err.message : "Error tidak diketahui"));
+            }
+        }
         function openPdfPrintPreview() {
             const { tree } = getTreeWithPendingPreview(getActiveTree());
             const container = document.getElementById("pdf-sheet-content");
