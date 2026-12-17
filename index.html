@@ -954,16 +954,19 @@
                             <button type="button" id="btn-save-superadmin-pin" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold">Simpan PIN</button>
                         </div>
                     </div>
-                    <div class="flex items-center justify-between gap-2">
-                        <div>
-                            <div class="font-bold text-slate-800">Daftar Kode Akses (<span id="code-tree-name">-</span>)</div>
-                            <div class="text-[11px] text-slate-500">Kolom N (<code>Kode_Akses</code>) Google Sheets</div>
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="min-w-0">
+                                <div class="font-bold text-slate-800 truncate">Daftar Kode Akses (<span id="code-tree-name">-</span>)</div>
+                                <div class="text-[11px] text-slate-500">Kolom N (<code>Kode_Akses</code>) Google Sheets</div>
+                            </div>
+                            <div class="flex items-center justify-end gap-1.5 shrink-0">
+                                <button type="button" id="btn-copy-family-link-auth" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] whitespace-nowrap">🔗 Link</button>
+                                <button type="button" id="btn-generate-all-codes" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] whitespace-nowrap">⚡ Buat Semua</button>
+                                <button type="button" id="btn-sync-codes-sheets" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px] whitespace-nowrap">📤 Kirim</button>
+                            </div>
                         </div>
-                        <div class="flex items-center justify-end gap-1.5 shrink-0">
-                            <button type="button" id="btn-copy-family-link-auth" class="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-[11px] whitespace-nowrap">🔗 Link</button>
-                            <button type="button" id="btn-generate-all-codes" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] whitespace-nowrap">⚡ Buat Semua</button>
-                            <button type="button" id="btn-sync-codes-sheets" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-bold text-[11px] whitespace-nowrap">📤 Kirim</button>
-                        </div>
+                        <select id="select-code-tree" class="w-full px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"></select>
                     </div>
                     <div id="member-codes-list" class="max-h-60 overflow-y-auto divide-y divide-slate-100 border border-slate-200 rounded-xl bg-white"></div>
                 </div>
@@ -1224,6 +1227,7 @@
 
         let selectedAddRelType = null;
         let selectedAddMode = "new";
+        let selectedCodeTreeId = null;
 
         function loadState() {
             try {
@@ -2875,46 +2879,79 @@
             }
         }
         function renderMemberCodesList() {
-            const tree = getActiveTree();
+            const codeTreeSelect = document.getElementById("select-code-tree");
+            if (codeTreeSelect) {
+                if (!selectedCodeTreeId || (selectedCodeTreeId !== "__ALL__" && !appState.trees.some(t => t.id === selectedCodeTreeId))) {
+                    selectedCodeTreeId = getActiveTree()?.id || "__ALL__";
+                }
+                codeTreeSelect.innerHTML = "";
+                const allOpt = document.createElement("option");
+                allOpt.value = "__ALL__";
+                allOpt.textContent = `Semua Data Keluarga (${appState.trees.reduce((sum, t) => sum + (t.people?.length || 0), 0)})`;
+                codeTreeSelect.appendChild(allOpt);
+                appState.trees.forEach(t => {
+                    const opt = document.createElement("option");
+                    opt.value = t.id;
+                    opt.textContent = `${t.name} (${t.people?.length || 0})`;
+                    codeTreeSelect.appendChild(opt);
+                });
+                codeTreeSelect.value = selectedCodeTreeId;
+            }
+
+            const targetTrees = selectedCodeTreeId === "__ALL__"
+                ? appState.trees
+                : [appState.trees.find(t => t.id === selectedCodeTreeId) || getActiveTree()].filter(Boolean);
+
             const treeNameEl = document.getElementById("code-tree-name");
             const listEl = document.getElementById("member-codes-list");
-            if (treeNameEl) treeNameEl.textContent = tree ? tree.name : "-";
+            if (treeNameEl) treeNameEl.textContent = selectedCodeTreeId === "__ALL__" ? "Semua Keluarga" : (targetTrees[0]?.name || "-");
             if (!listEl) return;
 
-            const people = (tree && Array.isArray(tree.people)) ? tree.people.slice() : [];
-            if (people.length === 0) {
-                listEl.innerHTML = `<div class="p-4 text-center text-[11px] text-slate-400">Belum ada anggota keluarga pada silsilah ini.</div>`;
+            const totalPeople = targetTrees.reduce((sum, t) => sum + (t.people?.length || 0), 0);
+            if (totalPeople === 0) {
+                listEl.innerHTML = `<div class="p-4 text-center text-[11px] text-slate-400">Belum ada anggota keluarga pada pilihan ini.</div>`;
                 return;
             }
 
-            people.sort((a, b) => a.name.localeCompare(b.name));
             listEl.innerHTML = "";
-            people.forEach(p => {
-                const row = document.createElement("div");
-                row.className = "px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-50 transition";
-                const code = p.accessCode ? String(p.accessCode).trim() : "";
-                row.innerHTML = `
-                    <div class="min-w-0 flex-1">
-                        <div class="font-semibold text-xs text-slate-800 truncate">${escapeHtml(p.name)}</div>
-                        <div class="text-[10px] text-slate-400">${p.gender === "F" ? "Perempuan" : "Laki-laki"}${p.status === "deceased" ? " • ALM" : ""}</div>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                        <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md border ${code ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-400 border-slate-200'}">${code || "Belum ada"}</span>
-                        ${code ? `<button type="button" class="btn-copy-code px-1.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold" title="Salin Kode">📋</button>` : ""}
-                        <button type="button" class="btn-regen-code px-1.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold" title="Buat Kode Baru">🔄</button>
-                    </div>
-                `;
-                row.querySelector(".btn-copy-code")?.addEventListener("click", () => {
-                    copyTextFallback(code);
-                    showToast(`Kode akses ${p.name} (${code}) disalin!`);
+            targetTrees.forEach(t => {
+                const people = Array.isArray(t.people) ? t.people.slice().sort((a, b) => a.name.localeCompare(b.name)) : [];
+                if (people.length === 0) return;
+
+                if (selectedCodeTreeId === "__ALL__") {
+                    const groupHeader = document.createElement("div");
+                    groupHeader.className = "px-3 py-1.5 bg-slate-100 text-[10.5px] font-bold text-slate-600 uppercase tracking-wide sticky top-0 z-10 border-b border-slate-200";
+                    groupHeader.textContent = `${t.name} (${people.length})`;
+                    listEl.appendChild(groupHeader);
+                }
+
+                people.forEach(p => {
+                    const row = document.createElement("div");
+                    row.className = "px-3 py-2 flex items-center justify-between gap-2 hover:bg-slate-50 transition";
+                    const code = p.accessCode ? String(p.accessCode).trim() : "";
+                    row.innerHTML = `
+                        <div class="min-w-0 flex-1">
+                            <div class="font-semibold text-xs text-slate-800 truncate">${escapeHtml(p.name)}</div>
+                            <div class="text-[10px] text-slate-400">${p.gender === "F" ? "Perempuan" : "Laki-laki"}${p.status === "deceased" ? " • ALM" : ""}</div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <span class="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md border ${code ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-slate-100 text-slate-400 border-slate-200'}">${code || "Belum ada"}</span>
+                            ${code ? `<button type="button" class="btn-copy-code px-1.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold" title="Salin Kode">📋</button>` : ""}
+                            <button type="button" class="btn-regen-code px-1.5 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold" title="Buat Kode Baru">🔄</button>
+                        </div>
+                    `;
+                    row.querySelector(".btn-copy-code")?.addEventListener("click", () => {
+                        copyTextFallback(code);
+                        showToast(`Kode akses ${p.name} (${code}) disalin!`);
+                    });
+                    row.querySelector(".btn-regen-code")?.addEventListener("click", () => {
+                        p.accessCode = generateUniqueAccessCode(p.name);
+                        saveState(true);
+                        renderMemberCodesList();
+                        showToast(`Kode baru untuk ${p.name}: ${p.accessCode}`);
+                    });
+                    listEl.appendChild(row);
                 });
-                row.querySelector(".btn-regen-code")?.addEventListener("click", () => {
-                    p.accessCode = generateUniqueAccessCode(p.name);
-                    saveState(true);
-                    renderMemberCodesList();
-                    showToast(`Kode baru untuk ${p.name}: ${p.accessCode}`);
-                });
-                listEl.appendChild(row);
             });
         }
         function copyFamilyShareLink() {
@@ -2943,6 +2980,7 @@
                 if (userName) userName.textContent = "Administrator Utama";
                 if (userDesc) userDesc.textContent = "Akses penuh untuk mengelola silsilah, kode akses, dan peninjauan.";
                 document.getElementById("input-superadmin-pin").value = appState.superadminPin || DEFAULT_SUPERADMIN_PIN;
+                selectedCodeTreeId = getActiveTree()?.id || "__ALL__";
                 renderMemberCodesList();
             } else if (isMem) {
                 if (roleBadge) {
@@ -3751,20 +3789,49 @@
                 }
             });
             document.getElementById("btn-generate-all-codes")?.addEventListener("click", () => {
-                const tree = getActiveTree();
+                const targetTrees = selectedCodeTreeId === "__ALL__"
+                    ? appState.trees
+                    : [appState.trees.find(t => t.id === selectedCodeTreeId) || getActiveTree()].filter(Boolean);
                 let count = 0;
-                (tree.people || []).forEach(p => {
-                    if (!p.accessCode || !String(p.accessCode).trim()) {
-                        p.accessCode = generateUniqueAccessCode(p.name);
-                        count++;
-                    }
+                targetTrees.forEach(t => {
+                    (t.people || []).forEach(p => {
+                        if (!p.accessCode || !String(p.accessCode).trim()) {
+                            p.accessCode = generateUniqueAccessCode(p.name);
+                            count++;
+                        }
+                    });
                 });
                 saveState(true);
                 renderMemberCodesList();
-                showToast(count > 0 ? `${count} kode akses baru dibuat & disinkronkan!` : "Semua anggota sudah memiliki kode akses.");
+                showToast(count > 0 ? `${count} kode akses baru dibuat & disinkronkan!` : "Semua anggota pada pilihan ini sudah memiliki kode akses.");
+            });
+            document.getElementById("select-code-tree")?.addEventListener("change", e => {
+                selectedCodeTreeId = e.target.value;
+                renderMemberCodesList();
             });
             document.getElementById("btn-sync-codes-sheets")?.addEventListener("click", async () => {
-                await syncTreeToGoogleSheets(false);
+                const gasUrl = getGasUrl();
+                if (!gasUrl) return showToast("Hubungkan Google Sheets terlebih dahulu.");
+                const targetTrees = selectedCodeTreeId === "__ALL__"
+                    ? appState.trees
+                    : [appState.trees.find(t => t.id === selectedCodeTreeId) || getActiveTree()].filter(Boolean);
+                updateSyncIndicator("syncing");
+                try {
+                    for (const t of targetTrees) {
+                        await postToGasWebApp(gasUrl, {
+                            action: "save_tree",
+                            treeName: t.name,
+                            people: t.people || [],
+                            superadminPin: appState.superadminPin || DEFAULT_SUPERADMIN_PIN,
+                            allTrees: appState.trees
+                        });
+                    }
+                    updateSyncIndicator("ok");
+                    showToast("Kode akses berhasil dikirim ke Google Sheets!");
+                } catch (err) {
+                    updateSyncIndicator("error");
+                    showToast("Gagal mengirim kode akses: " + err.message);
+                }
             });
             document.querySelectorAll(".mobile-sync-check").forEach(m => {
                 m.addEventListener("change", e => {
